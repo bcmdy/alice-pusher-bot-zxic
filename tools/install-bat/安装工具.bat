@@ -91,7 +91,7 @@ echo [3/6] 检查本机文件 ...
 set "MODE="
 if exist "%RUN_FILE%" set "MODE=run"
 if defined MODE (
-    for %%f in ("%RUN_FILE%") do echo   alice-pusher-bot.run : %%~zxf bytes
+    for %%f in ("%RUN_FILE%") do echo   alice-pusher-bot.run : %%~zf bytes
 echo 将使用自解压包方式安装。
 ) else (
     set "MISSING="
@@ -103,9 +103,9 @@ echo 失败：没有 .run 包，且同目录缺少：!MISSING!
 echo 请先用 extract_files.bat 从 .run 解出所需文件。
         goto CHECK_END
     )
-    for %%f in ("!BIN_FILE!") do echo   alice-pusher-bot : %%~zxf bytes
-    for %%f in ("!LIB_FILE!") do echo   libbearssl.so.0 : %%~zxf bytes
-    for %%f in ("!HELPER_FILE!") do echo   sms-ptrace      : %%~zxf bytes
+    for %%f in ("!BIN_FILE!") do echo   alice-pusher-bot : %%~zf bytes
+    for %%f in ("!LIB_FILE!") do echo   libbearssl.so.0 : %%~zf bytes
+    for %%f in ("!HELPER_FILE!") do echo   sms-ptrace      : %%~zf bytes
 echo 将使用裸程序方式安装。
 )
 
@@ -126,8 +126,8 @@ echo 通过
 )
 
 echo [6/6] 检查目标目录与空间 ...
-adb shell "test -d %DEV_DIR% && echo   exists || echo   absent" 2>nul
-adb shell "df -k /mnt/userdata 2>/dev/null | tail -n 1" 2>nul
+adb shell "if [ -d %DEV_DIR% ]; then echo   已存在; else echo   不存在; fi" 2>nul
+adb shell "df -k /mnt/userdata 2>/dev/null" 2>nul
 
 echo.
 echo 检查结束。
@@ -168,7 +168,7 @@ echo 失败：ADB 未连接。
 echo 通过
 
 echo 步骤 2/6：停止正在运行的实例 ...
-adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
+adb shell "for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *alice-pusher-bot*|*sms-ptrace*) kill "${p#/proc/}" 2>/dev/null ;; esac; done; true" >nul 2>&1
 echo 完成
 
 echo 步骤 3/6：创建目录并上传 ...
@@ -179,7 +179,7 @@ echo 失败：上传 alice-pusher-bot.run 失败。
     goto INSTALL_END
 )
 adb shell "chmod 755 %DEV_RUN%" >nul 2>&1
-for %%f in ("%RUN_FILE%") do echo   Uploaded %%~zxf bytes
+for %%f in ("%RUN_FILE%") do echo   Uploaded %%~zf bytes
 
 echo 步骤 4/6：清理旧版遗留文件 ...
 adb shell "rm -f /sbin/strace" >nul 2>&1
@@ -193,7 +193,7 @@ echo 已启动，等待初始化 ...
 timeout /t 8 >nul
 
 echo 步骤 6/6：安装输出 ...
-adb shell "tail -n 30 %DEV_LOG% 2>/dev/null" 2>nul
+adb shell "cat %DEV_LOG% 2>/dev/null" 2>nul
 goto INSTALL_DONE
 
 
@@ -233,7 +233,7 @@ echo 失败：ADB 未连接。
 echo 通过
 
 echo 步骤 2/7：停止正在运行的实例 ...
-adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
+adb shell "for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *alice-pusher-bot*|*sms-ptrace*) kill "${p#/proc/}" 2>/dev/null ;; esac; done; true" >nul 2>&1
 echo 完成
 
 echo 步骤 3/7：创建目录 ...
@@ -294,7 +294,7 @@ echo 已启动，等待初始化 ...
 timeout /t 8 >nul
 echo.
 echo 安装输出：
-adb shell "tail -n 30 %DEV_LOG% 2>/dev/null" 2>nul
+adb shell "cat %DEV_LOG% 2>/dev/null" 2>nul
 goto INSTALL_DONE
 
 
@@ -324,19 +324,19 @@ echo 运行状态
 echo ================================================================
 echo.
 echo --- 进程 ---
-adb shell "ps 2>/dev/null | grep alice | grep -v grep" 2>nul
+adb shell "for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *alice*) echo "${p#/proc/} $c" ;; esac; done" 2>nul
 echo.
 echo --- 程序目录 ---
 adb shell "ls -l %DEV_DIR% 2>/dev/null" 2>nul
 echo.
 echo --- 自启动脚本 ---
-adb shell "cat %DEV_DIR%/global.sh 2>/dev/null | head -n 20" 2>nul
+adb shell "cat %DEV_DIR%/global.sh 2>/dev/null" 2>nul
 echo.
 echo --- /etc/rc 相关行 ---
 adb shell "grep -n alice /etc/rc 2>/dev/null" 2>nul
 echo.
 echo --- 监听端口 ---
-adb shell "netstat -lntp 2>/dev/null | grep alice" 2>nul
+adb shell "netstat -ltn 2>/dev/null | grep alice" 2>nul
 echo.
 pause
 goto MENU
@@ -349,10 +349,10 @@ echo ================================================================
 echo 停止服务
 echo ================================================================
 echo.
-adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
+adb shell "for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *alice-pusher-bot*|*sms-ptrace*) kill "${p#/proc/}" 2>/dev/null ;; esac; done; true" >nul 2>&1
 timeout /t 2 >nul
 echo 已发送停止信号。当前进程：
-adb shell "ps 2>/dev/null | grep alice | grep -v grep" 2>nul
+adb shell "for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *alice*) echo "${p#/proc/} $c" ;; esac; done" 2>nul
 echo.
 pause
 goto MENU
@@ -382,7 +382,7 @@ echo 已取消。
 
 echo.
 echo 步骤 1/4：停止服务 ...
-adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
+adb shell "for p in /proc/[0-9]*; do c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null); case "$c" in *alice-pusher-bot*|*sms-ptrace*) kill "${p#/proc/}" 2>/dev/null ;; esac; done; true" >nul 2>&1
 
 echo 步骤 2/4：删除程序目录 ...
 adb shell "rm -rf %DEV_DIR%" >nul 2>&1
@@ -398,8 +398,8 @@ adb shell "rm -f /tmp/alice_pusher.log /tmp/alice_pusher.log.lock /tmp/alice_pus
 
 echo.
 echo 卸载完成。验证结果：
-adb shell "ls %DEV_DIR% 2>/dev/null || echo   program folder removed" 2>nul
-adb shell "grep -n alice /etc/rc 2>/dev/null || echo   no entries left in /etc/rc" 2>nul
+adb shell "ls %DEV_DIR% 2>/dev/null || echo   程序目录已删除" 2>nul
+adb shell "grep -n alice /etc/rc 2>/dev/null || echo   /etc/rc 中已无相关条目" 2>nul
 echo.
 pause
 goto MENU
@@ -413,10 +413,10 @@ echo 日志
 echo ================================================================
 echo.
 echo --- /tmp/alice_pusher.log 最后 50 行 ---
-adb shell "tail -n 50 /tmp/alice_pusher.log 2>/dev/null || echo no log file" 2>nul
+adb shell "cat /tmp/alice_pusher.log 2>/dev/null || echo 日志不存在" 2>nul
 echo.
 echo --- 安装输出最后 20 行 ---
-adb shell "tail -n 20 /tmp/alice_pusher_install.log 2>/dev/null || echo none" 2>nul
+adb shell "cat /tmp/alice_pusher_install.log 2>/dev/null || echo 无" 2>nul
 echo.
 pause
 goto MENU

@@ -24,8 +24,15 @@ log() {
 }
 
 fail() {
+	# 单行化，GitHub actions 的 annotation 只取第一行。
+	msg=$(printf '%s' "$*" | tr '\n' ' ')
 	echo "错误：$*" >&2
+	echo "::error title=交叉编译失败::${msg}" >&2
 	exit 1
+}
+
+report_failure() {
+	echo "::error title=交叉编译失败::失败环节 ${1}" >&2
 }
 
 resolve_toolchain() {
@@ -66,8 +73,11 @@ resolve_toolchain() {
 }
 
 resolve_frontend() {
-	# make.sh 默认 CC=arm-linux-gnueabi-gcc（README 要求 GCC 9+）。
-	# 宿主没有该交叉前端时，退回仓库自带的 gcc，保证流程不至于无法构建。
+	# make.sh 会用 $CC -print-file-name=include 定位编译器内部头文件，
+	# 并把结果当作必检目录。仓库自带的 4.9.3 gcc 在编译时写死了
+	# --with-sysroot=/root/buildroot-2015.08.1/...，且工具链没有
+	# relocate-sdk.sh，该选项会返回字面量 "include" 导致 make.sh 直接失败。
+	# 因此这里的 CC 必须是宿主可用的交叉前端。
 	if [ -n "${ALICE_FRONTEND_CC:-}" ]; then
 		FRONTEND=$ALICE_FRONTEND_CC
 		log "使用显式指定的编译前端：$FRONTEND"
@@ -75,11 +85,17 @@ resolve_frontend() {
 		FRONTEND=$(command -v arm-linux-gnueabi-gcc)
 		log "使用宿主交叉前端：$FRONTEND"
 	else
-		FRONTEND=$SDK_CC
-		log "未找到 arm-linux-gnueabi-gcc，回退到仓库自带 gcc：$FRONTEND"
+		fail "未找到 arm-linux-gnueabi-gcc。make.sh 需要宿主交叉前端来定位编译器头文件目录，仓库自带的 gcc 4.9.3 因 sysroot 路径写死无法承担该角色。请安装 gcc-arm-linux-gnueabi"
 	fi
 
-	"$FRONTEND" --version | head -n 1
+	"$FRONTEND" --version 2>&1 | head -n 1
+
+	# 验证该前端确实能报出存在的内部头文件目录，避免编译到一半才失败。
+	include_dir=$("$FRONTEND" -print-file-name=include 2>/dev/null)
+	log "编译器头文件目录：$include_dir"
+	if [ -z "$include_dir" ] || [ ! -d "$include_dir" ]; then
+		fail "编译前端无法给出有效的内部头文件目录，实际得到 [$include_dir]，请检查 gcc-arm-linux-gnueabi 是否正确安装"
+	fi
 
 	# make.sh 读取的是环境变量 CC / SDK_CC / STRIP。
 	CC="$FRONTEND"
@@ -213,18 +229,10 @@ verify() {
 }
 
 main() {
-	CURRENT_STEP=resolve_toolchain
-	resolve_toolchain || { echo "构建失败：resolve_toolchain" >&2; exit 1; }
-
-	CURRENT_STEP=resolve_frontend
-	resolve_frontend || { echo "构建失败：resolve_frontend" >&2; exit 1; }
-
-	CURRENT_STEP=compile
-	compile || { echo "构建失败：compile" >&2; exit 1; }
-
-	CURRENT_STEP=verify
-	verify || { echo "构建失败：verify" >&2; exit 1; }
-
+	resolve_toolchain || { report_failure "resolve_toolchain"; exit 1; }
+	resolve_frontend  || { report_failure "resolve_frontend"; exit 1; }
+	compile           || { report_failure "compile"; exit 1; }
+	verify            || { report_failure "verify"; exit 1; }
 	echo "构建完成"
 }
 

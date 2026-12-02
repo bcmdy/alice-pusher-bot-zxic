@@ -65,10 +65,16 @@ jobs:
 
       - name: 安装依赖
         run: |
+          set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3 file zip
-          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi || \
-            echo "::warning::gcc-arm-linux-gnueabi 不可用，将使用仓库自带 gcc"
+          # make.sh 需要宿主交叉前端来定位编译器内部头文件目录，
+          # 仓库自带 gcc 4.9.3 因 sysroot 路径写死无法承担该角色。
+          if ! sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi; then
+            echo "::error::gcc-arm-linux-gnueabi 安装失败，交叉编译无法进行"
+            exit 1
+          fi
+          arm-linux-gnueabi-gcc --version
 
       - name: 交叉编译并校验
         run: |

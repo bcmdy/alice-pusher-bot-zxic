@@ -96,7 +96,9 @@ done
 
 UCLIBC_SYSROOT="${UCLIBC_SYSROOT:-$($SDK_CC -print-sysroot)}"
 UCLIBC_RUNTIME_DIR="${UCLIBC_RUNTIME_DIR:-$(dirname -- "$($SDK_CC -print-libgcc-file-name)")}"
-CC_INCLUDE_DIR=$($CC -print-file-name=include)
+# 允许外部覆盖：SDK 工具链若未经 relocate，-print-file-name=include 会返回
+# 构建机时代的绝对路径或字面量 include，调用方可显式指定真实目录。
+CC_INCLUDE_DIR="${CC_INCLUDE_DIR:-$($CC -print-file-name=include)}"
 need_file "$UCLIBC_SYSROOT/lib/ld-uClibc.so.0"
 need_file "$UCLIBC_SYSROOT/lib/libc.so.0"
 need_file "$UCLIBC_SYSROOT/lib/libgcc_s.so.1"

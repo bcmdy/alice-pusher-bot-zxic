@@ -79,29 +79,47 @@ resolve_toolchain() {
 }
 
 resolve_frontend() {
-	# make.sh 会用 $CC -print-file-name=include 定位编译器内部头文件，
-	# 并把结果当作必检目录。仓库自带的 4.9.3 gcc 在编译时写死了
-	# --with-sysroot=/root/buildroot-2015.08.1/...，且工具链没有
-	# relocate-sdk.sh，该选项会返回字面量 "include" 导致 make.sh 直接失败。
-	# 因此这里的 CC 必须是宿主可用的交叉前端。
+	# CC 需要同时满足两点：
+	#   1. make.sh 用 $CC -print-file-name=include 定位内部头文件，结果必须存在；
+	#   2. 编译产物要与仓库工具链 4.9.3 的 crt 对象、libgcc.a、ld.bfd 配套。
+	#
+	# 仓库自带的 4.9.3 gcc 满足第 2 点，但 sysroot 路径写死导致第 1 点失败；
+	# 宿主较新的 gcc 满足第 1 点，却在混用 4.9.3 启动对象时链接失败。
+	#
+	# 因此优先用仓库 4.9.3 gcc，并显式把 -print-file-name=include 指向它
+	# 自身存在的头文件目录（通过 CC_INCLUDE_DIR 覆盖），这样两处都满足。
+	REPO_GCC_INCLUDE=$(find "$ROOT_DIR/$TOOLCHAIN/lib/gcc" -maxdepth 3 -type d -name include 2>/dev/null | head -n 1)
+
 	if [ -n "${ALICE_FRONTEND_CC:-}" ]; then
 		FRONTEND=$ALICE_FRONTEND_CC
 		log "使用显式指定的编译前端：$FRONTEND"
+	elif [ -x "$SDK_CC" ] && [ -n "$REPO_GCC_INCLUDE" ] && [ -d "$REPO_GCC_INCLUDE" ]; then
+		FRONTEND=$SDK_CC
+		log "使用仓库自带 gcc（与 crt/libgcc 版本一致）：$FRONTEND"
 	elif command -v arm-linux-gnueabi-gcc >/dev/null 2>&1; then
 		FRONTEND=$(command -v arm-linux-gnueabi-gcc)
-		log "使用宿主交叉前端：$FRONTEND"
+		log "回退到宿主交叉前端：$FRONTEND"
 	else
-		fail "未找到 arm-linux-gnueabi-gcc。make.sh 需要宿主交叉前端来定位编译器头文件目录，仓库自带的 gcc 4.9.3 因 sysroot 路径写死无法承担该角色。请安装 gcc-arm-linux-gnueabi"
+		fail "既没有可用的仓库 gcc，也没有 arm-linux-gnueabi-gcc"
 	fi
 
 	"$FRONTEND" --version 2>&1 | head -n 1
 
-	# 验证该前端确实能报出存在的内部头文件目录，避免编译到一半才失败。
-	include_dir=$("$FRONTEND" -print-file-name=include 2>/dev/null)
+	# make.sh 把 CC_INCLUDE_DIR 写死为 $CC -print-file-name=include。
+	# 仓库 gcc 因 sysroot 路径写死会返回字面量，这里覆盖成仓库内真实目录。
+	if [ -n "$REPO_GCC_INCLUDE" ] && [ -d "$REPO_GCC_INCLUDE" ]; then
+		include_dir=$REPO_GCC_INCLUDE
+	else
+		include_dir=$("$FRONTEND" -print-file-name=include 2>/dev/null)
+	fi
 	log "编译器头文件目录：$include_dir"
 	if [ -z "$include_dir" ] || [ ! -d "$include_dir" ]; then
-		fail "编译前端无法给出有效的内部头文件目录，实际得到 [$include_dir]，请检查 gcc-arm-linux-gnueabi 是否正确安装"
+		fail "无法确定编译器内部头文件目录，实际得到 [$include_dir]"
 	fi
+
+	# make.sh 通过 CC_INCLUDE_DIR 指定编译器内部头文件目录，支持外部覆盖。
+	CC_INCLUDE_DIR="$include_dir"
+	export CC_INCLUDE_DIR
 
 	# make.sh 读取的是环境变量 CC / SDK_CC / STRIP。
 	CC="$FRONTEND"
@@ -173,38 +191,9 @@ compile() {
 		fail "PATH 中没有 readelf，make.sh 的前置检查会失败（需要 binutils）"
 	fi
 
-	# make.sh 会把 UCLIBC_RUNTIME_DIR 加进 -B 搜索路径。该目录里是
-	# 4.9.3 的 crtbegin.o / crtend.o，与本机较新的编译前端不配套；
-	# 一旦被 -B 优先命中，链接器会取到版本不符的启动对象，
-	# 现象是只链进 crt1.o 并报 "undefined reference to main"。
-	# 这里在构建期间把这些 crt 对象临时移开，让前端使用自己版本的那套，
-	# 构建结束后无论成败都恢复，避免污染仓库工作区。
-	CRT_STASH=$(mktemp -d)
-	crt_moved=0
-	for crt in "$UCLIBC_RUNTIME_DIR"/crtbegin.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtbeginS.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtbeginT.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtend.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtendS.o; do
-		[ -f "$crt" ] || continue
-		mv "$crt" "$CRT_STASH/" && crt_moved=1
-	done
-	if [ "$crt_moved" -eq 1 ]; then
-		log "已临时移开 lib/gcc 下的 crt 对象，避免与当前前端版本冲突"
-	fi
-
-	restore_crt() {
-		for restored in "$CRT_STASH"/*; do
-			[ -f "$restored" ] || continue
-			mv -f "$restored" "$UCLIBC_RUNTIME_DIR/"
-		done
-		rm -rf "$CRT_STASH"
-	}
-
 	tmp_log=$(mktemp)
 	sh ./make.sh >"$tmp_log" 2>&1
 	rc=$?
-	restore_crt
 	cat "$tmp_log"
 	if [ "$rc" -ne 0 ]; then
 		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，

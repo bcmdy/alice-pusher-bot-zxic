@@ -140,8 +140,13 @@ for source in $BEARSSL_PUSHER_SOURCES; do
 	BEARSSL_OBJECTS="$BEARSSL_OBJECTS $object"
 done
 
+# 共享库不能沿用 $LDFLAGS：其中的 -B$UCLIBC_SYSROOT/usr/lib/ 会让编译前端
+# 把 crt1.o 当作启动对象引入，而 crt1.o 的 _start 需要 main，共享库并没有，
+# 于是报 "undefined reference to main"。这里只保留 -shared 必需的选项，
+# 用 -nostartfiles 明确不要启动对象。
+SHARED_LDFLAGS="--sysroot=$UCLIBC_SYSROOT -nostartfiles -Wl,--hash-style=both"
 "$CC" -shared $BEARSSL_OBJECTS \
-	-o "$TLS_LIBRARY_BUILD" $LDFLAGS $DYNAMIC_LIBGCC_FLAGS \
+	-o "$TLS_LIBRARY_BUILD" $SHARED_LDFLAGS $DYNAMIC_LIBGCC_FLAGS \
 	-Wl,-soname,"$TLS_LIBRARY_NAME" \
 	-Wl,--version-script="$TLS_EXPORT_MAP"
 "$STRIP" --strip-unneeded "$TLS_LIBRARY_BUILD"

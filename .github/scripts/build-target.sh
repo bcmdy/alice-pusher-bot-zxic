@@ -274,8 +274,7 @@ compile() {
 	rm -rf "$diag_dir"
 
 	tmp_log=$(mktemp)
-	# 用 sh -x 追踪 make.sh 的每条命令，失败时能直接看到是哪一条出错。
-	sh -x ./make.sh >"$tmp_log" 2>&1
+	sh ./make.sh >"$tmp_log" 2>&1
 	rc=$?
 	# 完整输出可能被 -Wformat-truncation 警告刷屏，先打印出错行与关键错误，
 	# 再打印全量日志，便于定位。

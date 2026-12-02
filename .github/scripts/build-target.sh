@@ -67,6 +67,12 @@ resolve_toolchain() {
 
 	# 仓库自带的 gcc 编译时 --with-sysroot 指向构建机路径，
 	# 在本机/CI 上不存在，必须把 sysroot 显式传给 make.sh。
+	#
+	# UCLIBC_RUNTIME_DIR 保持指向 lib/gcc/<triple>/<version>：
+	# make.sh 需要在那里找到 libgcc.a 才能通过前置检查。
+	# 该目录也被 make.sh 用作 -B 搜索路径，其中的 crtbegin*.o 属于
+	# 4.9.3 时代，和 CI 上较新的编译前端混用会导致链接失败。为此在
+	# compile() 中把这些 crt 对象临时挪开，让前端用自己版本的那套。
 	UCLIBC_SYSROOT="$SYSROOT"
 	UCLIBC_RUNTIME_DIR="$LIBGCC_DIR"
 	export UCLIBC_SYSROOT UCLIBC_RUNTIME_DIR
@@ -131,16 +137,19 @@ compile() {
 	      "$ROOT_DIR/output/alice-pusher-bot.run"
 	rm -rf "$ROOT_DIR/output/lib" "$ROOT_DIR/.build"
 
-	DEFAULT_OPT="-Os -flto -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+	# 不使用 -flto：CI 的编译前端是较新的 gcc，而 -B 会把仓库工具链
+	# 4.9.3 的 crtbegin.o/libgcc.a 塞进搜索路径，跨版本 LTO 插件不匹配
+	# 时链接器会静默丢弃目标文件，表现为只链进 crt1.o 并报
+	# "undefined reference to main"。关闭 LTO 只损失一点体积优化，
+	# 换来跨版本可复现的链接结果。
+	DEFAULT_OPT="-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
-	# -fno-pie / -no-pie 需要 gcc 5+；4.9.3 时代用 -fno-PIE 且默认就不产 PIE，
-	# 因此按前端能力决定是否追加，避免老前端直接报 unrecognized option。
 	PIE_CFLAGS=
 	if supports_no_fpie; then
 		PIE_CFLAGS="-fno-pie"
 	fi
 
-	LDFLAGS="-flto -Wl,--gc-sections"
+	LDFLAGS="-Wl,--gc-sections"
 	if supports_no_pie; then
 		LDFLAGS="$LDFLAGS -no-pie"
 		log "前端支持 -no-pie，已显式关闭 PIE"
@@ -164,9 +173,38 @@ compile() {
 		fail "PATH 中没有 readelf，make.sh 的前置检查会失败（需要 binutils）"
 	fi
 
+	# make.sh 会把 UCLIBC_RUNTIME_DIR 加进 -B 搜索路径。该目录里是
+	# 4.9.3 的 crtbegin.o / crtend.o，与本机较新的编译前端不配套；
+	# 一旦被 -B 优先命中，链接器会取到版本不符的启动对象，
+	# 现象是只链进 crt1.o 并报 "undefined reference to main"。
+	# 这里在构建期间把这些 crt 对象临时移开，让前端使用自己版本的那套，
+	# 构建结束后无论成败都恢复，避免污染仓库工作区。
+	CRT_STASH=$(mktemp -d)
+	crt_moved=0
+	for crt in "$UCLIBC_RUNTIME_DIR"/crtbegin.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtbeginS.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtbeginT.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtend.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtendS.o; do
+		[ -f "$crt" ] || continue
+		mv "$crt" "$CRT_STASH/" && crt_moved=1
+	done
+	if [ "$crt_moved" -eq 1 ]; then
+		log "已临时移开 lib/gcc 下的 crt 对象，避免与当前前端版本冲突"
+	fi
+
+	restore_crt() {
+		for restored in "$CRT_STASH"/*; do
+			[ -f "$restored" ] || continue
+			mv -f "$restored" "$UCLIBC_RUNTIME_DIR/"
+		done
+		rm -rf "$CRT_STASH"
+	}
+
 	tmp_log=$(mktemp)
 	sh ./make.sh >"$tmp_log" 2>&1
 	rc=$?
+	restore_crt
 	cat "$tmp_log"
 	if [ "$rc" -ne 0 ]; then
 		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，

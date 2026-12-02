@@ -187,20 +187,25 @@ compile() {
 	      "$ROOT_DIR/output/alice-pusher-bot.run"
 	rm -rf "$ROOT_DIR/output/lib" "$ROOT_DIR/.build"
 
-	# 编译选项与已验证可用的历史产物保持一致：
-	#   -flto 开启（旧产物构建即带 LTO）
-	#   -no-pie / -fno-pie 关闭 PIE，产物为 ET_EXEC
-	# Ubuntu 的 gcc 默认产出 ET_DYN(PIE)，而 uClibc 0.9.33 的加载器
-	# 对 PIE 支持不可靠，且历史可用产物（e_flags=0x05000200, ET_EXEC）
-	# 明确是非 PIE，因此这里必须显式关闭。
-	DEFAULT_OPT="-Os -flto -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+	# 编译选项与已验证可用的历史产物保持一致，但不使用 -flto。
+	#
+	# 关闭 LTO 的原因：CI 前端是 gcc 15，而 make.sh 通过
+	# -B$UCLIBC_SYSROOT/usr/lib/ 让链接器使用 sysroot 中 2015 年的
+	# uClibc crt1.o。两者混用时 LTO 插件版本不匹配，链接器会静默
+	# 丢弃目标文件，最终只链进 crt1.o 并报 "undefined reference to main"
+	# —— 这正是 build_trace_helper() 第一个链接动作就失败的原因。
+	# 去掉 -flto 后前端直接产出机器码目标文件，不依赖插件版本匹配。
+	#
+	# -no-pie 必须保留：Ubuntu gcc 默认产出 ET_DYN(PIE)，而 uClibc 0.9.33
+	# 的加载器对 PIE 支持不可靠，历史可用产物是 ET_EXEC（e_flags 0x05000200）。
+	DEFAULT_OPT="-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
 	PIE_CFLAGS=
 	if supports_no_fpie; then
 		PIE_CFLAGS="-fno-pie"
 	fi
 
-	LDFLAGS="-flto -Wl,--gc-sections"
+	LDFLAGS="-Wl,--gc-sections"
 	if supports_no_pie; then
 		LDFLAGS="$LDFLAGS -no-pie"
 		log "已显式关闭 PIE"
@@ -239,39 +244,9 @@ compile() {
 		;;
 	esac
 
-	# make.sh 会把 UCLIBC_RUNTIME_DIR 追加为 -B 搜索路径。该目录里是仓库
-	# 工具链的 crtbegin.o / crtend.o，与宿主编译前端版本不配套；一旦被
-	# -B 优先命中，链接器会取到版本不符的启动对象，现象是只链进 crt1.o
-	# 并报 "undefined reference to main"。这里在构建期间把这些 crt 对象
-	# 临时移开，让前端使用自己版本的那套，构建结束（无论成败）立即恢复。
-	CRT_STASH=$(mktemp -d)
-	crt_moved=0
-	for crt in "$UCLIBC_RUNTIME_DIR"/crtbegin.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtbeginS.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtbeginT.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtend.o \
-	           "$UCLIBC_RUNTIME_DIR"/crtendS.o; do
-		[ -f "$crt" ] || continue
-		if mv "$crt" "$CRT_STASH/"; then
-			crt_moved=1
-		fi
-	done
-	if [ "$crt_moved" -eq 1 ]; then
-		log "已临时移开 lib/gcc 下的 crt 对象，避免与当前前端版本冲突"
-	fi
-
-	restore_crt() {
-		for restored in "$CRT_STASH"/*; do
-			[ -f "$restored" ] || continue
-			mv -f "$restored" "$UCLIBC_RUNTIME_DIR/"
-		done
-		rm -rf "$CRT_STASH"
-	}
-
 	tmp_log=$(mktemp)
 	sh ./make.sh >"$tmp_log" 2>&1
 	rc=$?
-	restore_crt
 	cat "$tmp_log"
 	if [ "$rc" -ne 0 ]; then
 		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，

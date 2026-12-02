@@ -3,10 +3,13 @@
 # CI 与发布流程共用，避免两处构建逻辑漂移。
 #
 # 用法: .github/scripts/build-target.sh
-set -eu
+#
+# 注意：不使用 set -e。各个函数用显式的返回值与 || 处理错误，
+# 以免 set -e 在条件上下文里静默退出、只留下 exit code 而无任何输出。
+set -u
 
-ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-cd "$ROOT_DIR"
+ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 1
+cd "$ROOT_DIR" || exit 1
 
 TOOLCHAIN="toolchain/host/usr"
 TARGET_TRIPLE="arm-buildroot-linux-uclibcgnueabi"
@@ -140,6 +143,10 @@ compile() {
 
 	log "执行 make.sh"
 	sh ./make.sh
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "make.sh 失败，退出码 $rc"
+	fi
 	log "make.sh 返回 0"
 }
 
@@ -206,10 +213,19 @@ verify() {
 }
 
 main() {
-	resolve_toolchain
-	resolve_frontend
-	compile
-	verify
+	CURRENT_STEP=resolve_toolchain
+	resolve_toolchain || { echo "构建失败：resolve_toolchain" >&2; exit 1; }
+
+	CURRENT_STEP=resolve_frontend
+	resolve_frontend || { echo "构建失败：resolve_frontend" >&2; exit 1; }
+
+	CURRENT_STEP=compile
+	compile || { echo "构建失败：compile" >&2; exit 1; }
+
+	CURRENT_STEP=verify
+	verify || { echo "构建失败：verify" >&2; exit 1; }
+
+	echo "构建完成"
 }
 
 main "$@"

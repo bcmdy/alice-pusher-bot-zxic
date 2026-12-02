@@ -274,18 +274,16 @@ compile() {
 	rm -rf "$diag_dir"
 
 	tmp_log=$(mktemp)
-	sh ./make.sh >"$tmp_log" 2>&1
+	# 用 sh -x 追踪 make.sh 的每条命令，失败时能直接看到是哪一条出错。
+	sh -x ./make.sh >"$tmp_log" 2>&1
 	rc=$?
 	# 完整输出可能被 -Wformat-truncation 警告刷屏，先打印出错行与关键错误，
 	# 再打印全量日志，便于定位。
 	if [ "$rc" -ne 0 ]; then
-		log "make.sh 失败（rc=$rc），关键错误行："
+		log "make.sh 失败（rc=$rc），关键时刻的错误行："
 		grep -E '错误|error:|undefined reference|cannot find|No such file' "$tmp_log" 2>/dev/null | head -n 20 || true
-		log "make.sh 完整输出开始"
-	fi
-	cat "$tmp_log"
-	if [ "$rc" -ne 0 ]; then
-		log "make.sh 完整输出结束"
+		log "make.sh 最后 40 行 trace（可直接看到失败的那条命令）："
+		tail -n 40 "$tmp_log" 2>/dev/null || true
 	fi
 	if [ "$rc" -ne 0 ]; then
 		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，

@@ -244,10 +244,49 @@ compile() {
 		;;
 	esac
 
+	# --- 诊断：单独复现 make.sh 的第一个链接动作 ---
+	# make.sh 的 build_trace_helper() 用 ENGINE_CFLAGS + PROGRAM_LDFLAGS
+	# 编译单一源文件 sms-ptrace-helper.c。这两个变量的构成在 make.sh 内部，
+	# 这里按 make.sh 的定义手工拼出来，确认该步骤本身能否成功。
+	diag_dir=$(mktemp -d)
+	diag_sysroot_cflags="--sysroot=$UCLIBC_SYSROOT -nostdinc -isystem $CC_INCLUDE_DIR -isystem $UCLIBC_SYSROOT/usr/include -B$UCLIBC_SYSROOT/usr/lib/ -B$UCLIBC_RUNTIME_DIR/"
+	diag_engine_cflags="$ENGINE_CFLAGS -march=armv7-a -mfloat-abi=soft $diag_sysroot_cflags -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector -std=gnu99"
+	diag_ldflags="$LDFLAGS --sysroot=$UCLIBC_SYSROOT -B$UCLIBC_SYSROOT/usr/lib/ -B$UCLIBC_RUNTIME_DIR/ -Wl,--hash-style=both"
+	diag_dynlibgcc="-L$UCLIBC_SYSROOT/lib -Wl,-rpath-link,$UCLIBC_SYSROOT/lib -Wl,--as-needed -Wl,-l:libgcc_s.so.1 -Wl,--no-as-needed"
+	diag_program_ldflags="$diag_ldflags -Wl,--dynamic-linker=/lib/ld-uClibc.so.0 $diag_dynlibgcc"
+
+	log "诊断：单独编译 sms-ptrace-helper.c"
+	"$CC" $diag_engine_cflags "$ROOT_DIR/tools/sms-ptrace-helper.c" \
+		-o "$diag_dir/sms-ptrace" $diag_program_ldflags >"$diag_dir/out.log" 2>&1
+	diag_rc=$?
+	if [ "$diag_rc" -eq 0 ]; then
+		log "诊断：单文件编译链接通过，说明失败发生在 make.sh 的其他环节"
+		ls -l "$diag_dir/sms-ptrace" || true
+	else
+		log "诊断：单文件编译链接也失败（rc=$diag_rc），输出如下"
+		cat "$diag_dir/out.log"
+		log "诊断：编译器版本与头文件目录"
+		"$CC" --version | head -n 1 || true
+		log "  CC_INCLUDE_DIR=$CC_INCLUDE_DIR"
+		log "  UCLIBC_SYSROOT=$UCLIBC_SYSROOT"
+		log "  UCLIBC_RUNTIME_DIR=$UCLIBC_RUNTIME_DIR"
+	fi
+	rm -rf "$diag_dir"
+
 	tmp_log=$(mktemp)
 	sh ./make.sh >"$tmp_log" 2>&1
 	rc=$?
+	# 完整输出可能被 -Wformat-truncation 警告刷屏，先打印出错行与关键错误，
+	# 再打印全量日志，便于定位。
+	if [ "$rc" -ne 0 ]; then
+		log "make.sh 失败（rc=$rc），关键错误行："
+		grep -E '错误|error:|undefined reference|cannot find|No such file' "$tmp_log" 2>/dev/null | head -n 20 || true
+		log "make.sh 完整输出开始"
+	fi
 	cat "$tmp_log"
+	if [ "$rc" -ne 0 ]; then
+		log "make.sh 完整输出结束"
+	fi
 	if [ "$rc" -ne 0 ]; then
 		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，
 		# 这样即使没有日志下载权限也能看到根因。

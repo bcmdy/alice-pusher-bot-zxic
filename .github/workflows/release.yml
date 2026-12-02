@@ -94,6 +94,13 @@ jobs:
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3 file zip
+          # 交叉编译前端必须是宿主 arm-linux-gnueabi-gcc，
+          # 仓库自带 gcc 4.9.3 构建出的产物在设备上会触发重启。
+          if ! sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi; then
+            echo "::error::gcc-arm-linux-gnueabi 安装失败，交叉编译无法进行"
+            exit 1
+          fi
+          arm-linux-gnueabi-gcc --version
 
       - name: 交叉编译并校验
         run: |

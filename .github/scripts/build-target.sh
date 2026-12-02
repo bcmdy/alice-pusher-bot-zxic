@@ -222,19 +222,56 @@ compile() {
 		fail "PATH 中没有 readelf，make.sh 的前置检查会失败（需要 binutils）"
 	fi
 
-	# 仓库自带的 gcc 4.9.3 是旧版构建的，其 cc1 依赖 libmpfr.so.4、
-	# libgmp.so.10、libmpc.so.3 等特定版本宿主库，新版发行版未必提供。
-	# 这些库随工具链一起入库在 host/usr/lib 下，这里加入动态库搜索路径。
+	# 仅在编译前端是仓库自带 gcc 时，才需要把工具链的宿主库加入搜索路径
+	# （它的 cc1 依赖 libmpfr.so.4 等旧版库）。使用宿主 arm-linux-gnueabi-gcc
+	# 时不能加，否则可能让它加载到工具链里的旧版同名库而出错。
 	HOST_LIB_DIR="$ROOT_DIR/$TOOLCHAIN/lib"
-	if [ -d "$HOST_LIB_DIR" ]; then
-		LD_LIBRARY_PATH="$HOST_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-		export LD_LIBRARY_PATH
-		log "动态库搜索路径已包含：$HOST_LIB_DIR"
+	case "$FRONTEND" in
+	"$ROOT_DIR/$TOOLCHAIN"*)
+		if [ -d "$HOST_LIB_DIR" ]; then
+			LD_LIBRARY_PATH="$HOST_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+			export LD_LIBRARY_PATH
+			log "编译前端来自仓库工具链，已加入宿主库搜索路径：$HOST_LIB_DIR"
+		fi
+		;;
+	*)
+		log "编译前端为宿主 gcc，不注入工具链库路径"
+		;;
+	esac
+
+	# make.sh 会把 UCLIBC_RUNTIME_DIR 追加为 -B 搜索路径。该目录里是仓库
+	# 工具链的 crtbegin.o / crtend.o，与宿主编译前端版本不配套；一旦被
+	# -B 优先命中，链接器会取到版本不符的启动对象，现象是只链进 crt1.o
+	# 并报 "undefined reference to main"。这里在构建期间把这些 crt 对象
+	# 临时移开，让前端使用自己版本的那套，构建结束（无论成败）立即恢复。
+	CRT_STASH=$(mktemp -d)
+	crt_moved=0
+	for crt in "$UCLIBC_RUNTIME_DIR"/crtbegin.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtbeginS.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtbeginT.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtend.o \
+	           "$UCLIBC_RUNTIME_DIR"/crtendS.o; do
+		[ -f "$crt" ] || continue
+		if mv "$crt" "$CRT_STASH/"; then
+			crt_moved=1
+		fi
+	done
+	if [ "$crt_moved" -eq 1 ]; then
+		log "已临时移开 lib/gcc 下的 crt 对象，避免与当前前端版本冲突"
 	fi
+
+	restore_crt() {
+		for restored in "$CRT_STASH"/*; do
+			[ -f "$restored" ] || continue
+			mv -f "$restored" "$UCLIBC_RUNTIME_DIR/"
+		done
+		rm -rf "$CRT_STASH"
+	}
 
 	tmp_log=$(mktemp)
 	sh ./make.sh >"$tmp_log" 2>&1
 	rc=$?
+	restore_crt
 	cat "$tmp_log"
 	if [ "$rc" -ne 0 ]; then
 		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，

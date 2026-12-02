@@ -1,0 +1,218 @@
+name: Release
+
+# 正式版发布：推送 v* 标签时自动构建并创建 GitHub Release。
+# 也支持手动触发，用于重跑或补发。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的标签（已存在则重发，不存在则按此名创建）'
+        required: true
+        type: string
+      prerelease:
+        description: '标记为预发布'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  ARTIFACT_TARGET: alice-pusher-bot
+  ARTIFACT_RUNNER: alice-pusher-bot.run
+  ARTIFACT_TLS: libbearssl.so.0
+
+jobs:
+  # 发布前必须通过完整 CI 验证。
+  host-tests:
+    name: 发布前宿主机单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential python3 openssl
+
+      - name: 运行测试套件
+        run: |
+          set -eux
+          chmod +x tests/run_tests.sh tests/test_tls.sh
+          ./tests/run_tests.sh
+
+  build:
+    name: 构建 ARM/uClibc 产物
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: host-tests
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          # 标签触发时确保检出的是标签指向的提交。
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3 file zip
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi || \
+            echo "::warning::gcc-arm-linux-gnueabi 不可用，将使用仓库自带 gcc"
+
+      - name: 交叉编译并校验
+        run: |
+          set -eux
+          chmod +x .github/scripts/build-target.sh
+          ./.github/scripts/build-target.sh
+
+      - name: 生成校验和与版本信息
+        run: |
+          set -eux
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          mkdir -p dist
+
+          cp "output/$ARTIFACT_TARGET" dist/
+          cp "output/$ARTIFACT_RUNNER" dist/
+          mkdir -p dist/lib
+          cp "output/lib/$ARTIFACT_TLS" dist/lib/
+
+          cd dist
+          sha256sum "$ARTIFACT_TARGET" "$ARTIFACT_RUNNER" "lib/$ARTIFACT_TLS" > SHA256SUMS
+
+          READELF="${{ github.workspace }}/toolchain/host/usr/bin/arm-buildroot-linux-uclibcgnueabi-readelf"
+          {
+            echo "版本: $VERSION"
+            echo "提交: ${GITHUB_SHA}"
+            echo "构建时间(UTC): $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo
+            echo "目标平台: ARMv7 / uClibc / soft-float"
+            echo
+            echo "===== $ARTIFACT_TARGET ====="
+            file "$ARTIFACT_TARGET"
+            "$READELF" -h "$ARTIFACT_TARGET" | grep -E 'Class:|Machine:|Type:'
+            echo
+            echo "动态依赖:"
+            "$READELF" -d "$ARTIFACT_TARGET" | grep -F 'Shared library:'
+            echo
+            echo "动态加载器:"
+            "$READELF" -l "$ARTIFACT_TARGET" | grep -F 'dynamic linker' || \
+              "$READELF" -l "$ARTIFACT_TARGET" | grep -F 'ld-uClibc'
+            echo
+            echo "===== lib/$ARTIFACT_TLS ====="
+            file "lib/$ARTIFACT_TLS"
+            "$READELF" -h "lib/$ARTIFACT_TLS" | grep -E 'Class:|Machine:|Type:'
+          } > BUILD-INFO.txt
+
+          cd ..
+          cat dist/BUILD-INFO.txt
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: 创建 GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: build
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: 列出待发布文件
+        run: |
+          set -eux
+          find dist -type f | sort
+          cat dist/SHA256SUMS
+
+      - name: 创建或更新 Release
+        # 用 gh 而不是第三方 action，减少供应链依赖。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.event.inputs.tag || github.ref_name }}
+          IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
+        run: |
+          set -eux
+
+          # 标签里的 v1.2.3 去掉前导 v 作为展示版本号。
+          DISPLAY_VERSION=${VERSION#v}
+
+          NOTES=$(cat <<EOF
+          ## Alice Pusher Bot ${DISPLAY_VERSION}
+
+          目标平台：ARMv7 / uClibc / soft-float（如 MF791D 等随身 WiFi）
+
+          ### 下载说明
+
+          | 文件 | 用途 |
+          | --- | --- |
+          | \`${ARTIFACT_RUNNER}\` | 自解压包，含主程序、\`libbearssl.so.0\` 与 \`sms-ptrace\`，**推荐使用** |
+          | \`${ARTIFACT_TARGET}\` | 裸主程序，需自行放置 \`lib/libbearssl.so.0\` 并设置 \`LD_LIBRARY_PATH\` |
+          | \`lib/${ARTIFACT_TLS}\` | BearSSL 动态库，供裸主程序使用 |
+          | \`SHA256SUMS\` | 校验和 |
+          | \`BUILD-INFO.txt\` | 本次构建的架构与依赖信息 |
+
+          ### 使用方法
+
+          \`\`\`sh
+          /bin/sh ./${ARTIFACT_RUNNER}
+          \`\`\`
+
+          运行后启动 WebUI，并自动安装或升级开机自启动入口。
+
+          ### 校验
+
+          \`\`\`sh
+          sha256sum -c SHA256SUMS
+          \`\`\`
+
+          构建自提交 \`${GITHUB_SHA}\`，全部由 GitHub Actions 在远程完成，未在本地编译。
+          EOF
+          )
+
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION 已存在，更新资产"
+            gh release edit "$VERSION" --notes "$NOTES"
+          else
+            echo "创建 Release $VERSION"
+            PRERELEASE_FLAG=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              PRERELEASE_FLAG=(--prerelease)
+            fi
+            gh release create "$VERSION" \
+              --title "Alice Pusher Bot ${DISPLAY_VERSION}" \
+              --notes "$NOTES" \
+              ${PRERELEASE_FLAG[@]+"${PRERELEASE_FLAG[@]}"}
+          fi
+
+          gh release upload "$VERSION" \
+            "dist/${ARTIFACT_TARGET}" \
+            "dist/${ARTIFACT_RUNNER}" \
+            "dist/lib/${ARTIFACT_TLS}" \
+            "dist/SHA256SUMS" \
+            "dist/BUILD-INFO.txt" \
+            --clobber
+
+          echo "发布完成：$VERSION"
+          gh release view "$VERSION" --json url,tagName,assets \
+            --jq '"\(.tagName) => \(.url)", (.assets[] | "  - \(.name) (\(.size) 字节)")'

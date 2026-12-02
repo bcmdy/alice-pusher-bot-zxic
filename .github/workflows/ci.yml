@@ -1,0 +1,127 @@
+name: CI
+
+# 本项目不允许在本地编译与测试，所有验证都在远程 CI 完成。
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------- 宿主机单测 --
+  host-tests:
+    name: 宿主机单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential python3 openssl
+
+      - name: 环境自检
+        run: |
+          set -eux
+          cc --version
+          python3 --version
+          openssl version
+
+      - name: 运行测试套件
+        run: |
+          set -eux
+          chmod +x tests/run_tests.sh tests/test_tls.sh
+          ./tests/run_tests.sh 2>&1 | tee host-tests.log
+
+      - name: 上传测试日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-tests-log
+          path: host-tests.log
+          if-no-files-found: warn
+
+  # ------------------------------------------------------------ 目标平台交叉编译 --
+  cross-build:
+    name: ARM/uClibc 交叉编译
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3 file
+          # 宿主编译前端：make.sh 默认 CC=arm-linux-gnueabi-gcc，README 要求 GCC 9+。
+          # 装不上时 build-target.sh 会退回仓库自带 gcc，不直接失败。
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi || \
+            echo "::warning::gcc-arm-linux-gnueabi 不可用，将使用仓库自带 gcc"
+
+      - name: 交叉编译并校验
+        run: |
+          set -eux
+          chmod +x .github/scripts/build-target.sh
+          ./.github/scripts/build-target.sh 2>&1 | tee cross-build.log
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: alice-pusher-bot-arm
+          path: |
+            output/alice-pusher-bot
+            output/alice-pusher-bot.run
+            output/lib/libbearssl.so.0
+            cross-build.log
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- 脚本语法检查 --
+  script-lint:
+    name: PowerShell 脚本语法检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 解析 PS1 脚本
+        shell: pwsh
+        run: |
+          $failed = $false
+          Get-ChildItem tools -Filter '*.ps1' -Recurse | ForEach-Object {
+            $errors = $null
+            $tokens = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              $_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              Write-Host "::error file=$($_.FullName)::$($errors.Count) 处语法错误"
+              $errors | Select-Object -First 10 | ForEach-Object {
+                Write-Host "  line $($_.Extent.StartLineNumber): $($_.Message)"
+              }
+              $failed = $true
+            } else {
+              Write-Host "$($_.Name): 语法正常"
+            }
+          }
+          if ($failed) { exit 1 }
+
+      - name: 校验 Shell 脚本语法
+        run: |
+          set -eux
+          for f in make.sh tests/run_tests.sh tests/test_tls.sh \
+                   tools/make_self_extract.sh tools/bearssl_sources.sh \
+                   .github/scripts/build-target.sh; do
+            sh -n "$f"
+            echo "$f: 语法正常"
+          done

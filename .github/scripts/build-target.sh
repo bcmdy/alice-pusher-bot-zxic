@@ -1,0 +1,200 @@
+#!/bin/sh
+# 在 Linux 上完成 ARM/uClibc 交叉编译并校验产物。
+# CI 与发布流程共用，避免两处构建逻辑漂移。
+#
+# 用法: .github/scripts/build-target.sh
+set -eu
+
+ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$ROOT_DIR"
+
+TOOLCHAIN="toolchain/host/usr"
+TARGET_TRIPLE="arm-buildroot-linux-uclibcgnueabi"
+SYSROOT="$ROOT_DIR/$TOOLCHAIN/$TARGET_TRIPLE/sysroot"
+GCC_LIB_PARENT="$ROOT_DIR/$TOOLCHAIN/lib/gcc/$TARGET_TRIPLE"
+SDK_CC="$ROOT_DIR/$TOOLCHAIN/bin/${TARGET_TRIPLE}-gcc"
+STRIP_BIN="$ROOT_DIR/$TOOLCHAIN/bin/${TARGET_TRIPLE}-strip"
+READELF_BIN="$ROOT_DIR/$TOOLCHAIN/bin/${TARGET_TRIPLE}-readelf"
+
+log() {
+	echo "==> $*"
+}
+
+fail() {
+	echo "错误：$*" >&2
+	exit 1
+}
+
+resolve_toolchain() {
+	log "检查工具链与 sysroot"
+
+	[ -x "$SDK_CC" ] || fail "缺少交叉编译器：$SDK_CC"
+	[ -x "$STRIP_BIN" ] || fail "缺少 strip：$STRIP_BIN"
+
+	for path in \
+		"$SYSROOT/lib/ld-uClibc.so.0" \
+		"$SYSROOT/lib/libc.so.0" \
+		"$SYSROOT/lib/libc.so" \
+		"$SYSROOT/lib/libpthread.so.0" \
+		"$SYSROOT/lib/libgcc_s.so.1"; do
+		[ -e "$path" ] || fail "sysroot 缺少：$path"
+	done
+
+	# make.sh 用 UCLIBC_RUNTIME_DIR/libgcc.a 做检查，实际位置在
+	# host/usr/lib/gcc/<triple>/<version>/ 下，版本号不写死。
+	LIBGCC_DIR=
+	for candidate in "$GCC_LIB_PARENT"/*; do
+		[ -d "$candidate" ] || continue
+		if [ -f "$candidate/libgcc.a" ]; then
+			LIBGCC_DIR=$candidate
+			break
+		fi
+	done
+	[ -n "$LIBGCC_DIR" ] || fail "找不到 libgcc.a（已查找：$GCC_LIB_PARENT）"
+
+	log "sysroot:     $SYSROOT"
+	log "libgcc 目录: $LIBGCC_DIR"
+
+	# 仓库自带的 gcc 编译时 --with-sysroot 指向构建机路径，
+	# 在本机/CI 上不存在，必须把 sysroot 显式传给 make.sh。
+	UCLIBC_SYSROOT="$SYSROOT"
+	UCLIBC_RUNTIME_DIR="$LIBGCC_DIR"
+	export UCLIBC_SYSROOT UCLIBC_RUNTIME_DIR
+}
+
+resolve_frontend() {
+	# make.sh 默认 CC=arm-linux-gnueabi-gcc（README 要求 GCC 9+）。
+	# 宿主没有该交叉前端时，退回仓库自带的 gcc，保证流程不至于无法构建。
+	if [ -n "${ALICE_FRONTEND_CC:-}" ]; then
+		FRONTEND=$ALICE_FRONTEND_CC
+		log "使用显式指定的编译前端：$FRONTEND"
+	elif command -v arm-linux-gnueabi-gcc >/dev/null 2>&1; then
+		FRONTEND=$(command -v arm-linux-gnueabi-gcc)
+		log "使用宿主交叉前端：$FRONTEND"
+	else
+		FRONTEND=$SDK_CC
+		log "未找到 arm-linux-gnueabi-gcc，回退到仓库自带 gcc：$FRONTEND"
+	fi
+
+	"$FRONTEND" --version | head -n 1
+
+	# make.sh 读取的是环境变量 CC / SDK_CC / STRIP。
+	CC="$FRONTEND"
+	STRIP="$STRIP_BIN"
+	export CC SDK_CC STRIP
+}
+
+# Ubuntu 的 gcc 默认开启 PIE，链接时会自动加 -pie，产出的 ET_DYN
+# 在 uClibc 0.9.33 的 ld-uClibc 下不可靠。历史产物是 ET_EXEC，
+# 因此需要显式关闭 PIE。老版本 gcc（如 4.9.3）不认识 -no-pie，
+# 用「预处理」探测驱动是否接受该选项，避免真的链接：
+# 交叉编译器的 linker 在 CI 上未必可用，链接探测会误判。
+supports_no_pie() {
+	if "$FRONTEND" -no-pie -E -x c /dev/null >/dev/null 2>&1; then
+		return 0
+	fi
+	return 1
+}
+
+supports_no_fpie() {
+	if "$FRONTEND" -fno-pie -E -x c /dev/null >/dev/null 2>&1; then
+		return 0
+	fi
+	return 1
+}
+
+compile() {
+	log "开始交叉编译"
+
+	DEFAULT_OPT="-Os -flto -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+
+	# -fno-pie / -no-pie 需要 gcc 5+；4.9.3 时代用 -fno-PIE 且默认就不产 PIE，
+	# 因此按前端能力决定是否追加，避免老前端直接报 unrecognized option。
+	PIE_CFLAGS=
+	if supports_no_fpie; then
+		PIE_CFLAGS="-fno-pie"
+	fi
+
+	LDFLAGS="-flto -Wl,--gc-sections"
+	if supports_no_pie; then
+		LDFLAGS="$LDFLAGS -no-pie"
+		log "前端支持 -no-pie，已显式关闭 PIE"
+	else
+		log "前端不支持 -no-pie，依赖其默认非 PIE 行为"
+	fi
+
+	CFLAGS="$DEFAULT_OPT $PIE_CFLAGS"
+	ENGINE_CFLAGS="$DEFAULT_OPT $PIE_CFLAGS"
+	export CFLAGS ENGINE_CFLAGS LDFLAGS
+
+	chmod +x make.sh tools/make_self_extract.sh
+	# make.sh 用 readelf 校验产物，优先用工具链自带的那个，避免宿主版本差异。
+	PATH="$ROOT_DIR/$TOOLCHAIN/bin:$PATH"
+	export PATH
+
+	sh ./make.sh
+}
+
+verify() {
+	log "校验产物"
+
+	TARGET="$ROOT_DIR/output/alice-pusher-bot"
+	RUNNER="$ROOT_DIR/output/alice-pusher-bot.run"
+	TLS_LIB="$ROOT_DIR/output/lib/libbearssl.so.0"
+
+	[ -f "$TARGET" ] || fail "缺少产物：$TARGET"
+	[ -f "$RUNNER" ] || fail "缺少产物：$RUNNER"
+	[ -f "$TLS_LIB" ] || fail "缺少产物：$TLS_LIB"
+
+	READELF=$READELF_BIN
+	[ -x "$READELF" ] || READELF=readelf
+
+	header=$("$READELF" -h "$TARGET")
+	case "$header" in
+	*"ARM"*) ;;
+	*) fail "产物不是 ARM 架构" ;;
+	esac
+	case "$header" in
+	*"ELF32"*) ;;
+	*) fail "产物不是 ELF32" ;;
+	esac
+	# 与历史产物保持一致，拒绝意外产出的 PIE。
+	case "$header" in
+	*"EXEC (Executable file)"*) ;;
+	*) fail "产物不是 ET_EXEC（可能被编译成 PIE），设备上可能无法启动" ;;
+	esac
+
+	dynamic=$("$READELF" -d "$TARGET")
+	case "$dynamic" in
+	*"libc.so.0"*) ;;
+	*) fail "产物没有动态链接到 libc.so.0" ;;
+	esac
+	case "$dynamic" in
+	*"libbearssl.so.0"*) ;;
+	*) fail "产物没有声明私有 BearSSL 动态库" ;;
+	esac
+	case "$dynamic" in
+	*"libgcc_s.so.1"*) ;;
+	*) fail "产物没有使用目标系统的动态 libgcc_s" ;;
+	esac
+
+	program=$("$READELF" -l "$TARGET")
+	case "$program" in
+	*"/lib/ld-uClibc.so.0"*) ;;
+	*) fail "产物没有使用 uClibc 动态加载器" ;;
+	esac
+
+	log "产物信息："
+	ls -lh "$TARGET" "$RUNNER" "$TLS_LIB"
+
+	log "校验通过"
+}
+
+main() {
+	resolve_toolchain
+	resolve_frontend
+	compile
+	verify
+}
+
+main "$@"

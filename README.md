@@ -19,48 +19,98 @@
 
 ## 构建平台
 
-本项目推荐在 Linux 上交叉编译，目标运行环境为 ARMv7/uClibc。构建需要：
+> **本项目不在本地编译或测试。** 所有编译与测试均由远程 GitHub Actions 完成，详见 [持续集成](#持续集成) 与仓库根目录的 `AGENTS.md`。
+
+本项目在 Linux 上交叉编译，目标运行环境为 ARMv7/uClibc。构建需要：
 
 - 可运行的 `arm-linux-gnueabi-gcc`（GCC 9 或更新版本）和 `readelf`
-- 与设备 ABI 匹配的 Alice Buildroot 输出目录
+- 工具链 `toolchain/host/usr/` 中与设备 ABI 匹配的 ARM/uClibc sysroot
 - Python 3
 
 ---
 
-## 编译步骤
+## 交叉编译（CI 使用）
 
-1. 克隆项目到本地：
-   ```bash
-   git clone https://github.com/your-username/alice-pusher-bot-zxic.git
-   ```
+统一构建入口是 `.github/scripts/build-target.sh`，它会检查工具链与 sysroot、完成编译并校验产物：
 
-2. 进入项目目录并执行编译脚本：
-   ```bash
-   cd alice-pusher-bot-zxic
-   sh ./make.sh
-   ```
+```bash
+./.github/scripts/build-target.sh
+```
 
-   如果当前目录旁边存在 `../alice-buildroot/output-target`，脚本会自动使用其中与目标设备匹配的 ARM/uClibc sysroot。也可以显式指定 Buildroot 输出目录：
-   ```bash
-   ALICE_BUILDROOT_OUTPUT=/path/to/alice-buildroot/output-target sh ./make.sh
-   ```
+脚本会自动处理两件容易出错的事：
 
-   编译器前端和 SDK 编译器也可以分别覆盖：
-   ```bash
-   CC=/path/to/arm-linux-gnueabi-gcc \
-   SDK_CC=/path/to/arm-buildroot-linux-uclibcgnueabi-gcc sh ./make.sh
-   ```
+- 仓库自带的 gcc 编译时 `--with-sysroot` 指向构建机路径 `/root/buildroot-2015.08.1/...`，在本机并不存在，因此脚本显式传入 `UCLIBC_SYSROOT` 与 `UCLIBC_RUNTIME_DIR`。
+- Ubuntu 的 gcc 默认开启 PIE，而 uClibc 0.9.33 的动态加载器对 PIE 支持不可靠，脚本会关闭 PIE 产出 `ET_EXEC`，与历史产物保持一致。
 
-3. 编译成功后生成主程序 `output/alice-pusher-bot`、独立 BearSSL 动态库
-   `output/lib/libbearssl.so.0` 和自解压的
-   `output/alice-pusher-bot.run`。直接运行裸主程序时需要指定库目录：
-   ```bash
-   LD_LIBRARY_PATH=output/lib output/alice-pusher-bot
-   ```
+如需手动调用 `make.sh`，注意它需要外部提供 sysroot 与运行库目录：
 
-   在目标设备上直接运行 `.run` 即会启动 WebUI，并自动安装或升级持久化入口：
-   ```bash
-   /bin/sh ./alice-pusher-bot.run
+```bash
+UCLIBC_SYSROOT=$PWD/toolchain/host/usr/arm-buildroot-linux-uclibcgnueabi/sysroot \
+UCLIBC_RUNTIME_DIR=$PWD/toolchain/host/usr/lib/gcc/arm-buildroot-linux-uclibcgnueabi/4.9.3 \
+CC=/usr/bin/arm-linux-gnueabi-gcc \
+sh ./make.sh
+```
+
+编译成功后生成主程序 `output/alice-pusher-bot`、独立 BearSSL 动态库
+`output/lib/libbearssl.so.0` 和自解压的 `output/alice-pusher-bot.run`。
+
+---
+
+## 持续集成
+
+`.github/workflows/ci.yml` 在每次 push 与 PR 时运行三个任务：
+
+| 任务 | 内容 |
+| --- | --- |
+| `宿主机单元测试` | `tests/run_tests.sh`：PDU 解码与长短信拼合、BearSSL Webhook/SMTP TLS、自启动 rc 钩子 |
+| `ARM/uClibc 交叉编译` | 调用 `build-target.sh` 完整构建，并校验产物为 ARM/ELF32/ET_EXEC、依赖 `libc.so.0` 与 `libbearssl.so.0`、使用 `/lib/ld-uClibc.so.0` |
+| `脚本语法检查` | 解析 `tools/*.ps1`，`sh -n` 检查全部 shell 脚本 |
+
+也可在 Actions 页面用 `workflow_dispatch` 手动触发。
+
+---
+
+## 正式版发布
+
+推送 `v*` 形式的标签即自动发布：
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+`.github/workflows/release.yml` 会先跑完整宿主机测试，再交叉编译、校验产物，最后创建 GitHub Release 并上传资产：
+
+| 文件 | 用途 |
+| --- | --- |
+| `alice-pusher-bot.run` | 自解压包，含主程序、`libbearssl.so.0` 与 `sms-ptrace`，**推荐使用** |
+| `alice-pusher-bot` | 裸主程序，需自行放置 `lib/libbearssl.so.0` 并设置 `LD_LIBRARY_PATH` |
+| `lib/libbearssl.so.0` | BearSSL 动态库 |
+| `SHA256SUMS` | 校验和 |
+| `BUILD-INFO.txt` | 本次构建的架构与动态依赖信息 |
+
+也可在 Actions 页面用 `workflow_dispatch` 手动指定标签重发或补发。
+
+---
+
+## 编译步骤（历史说明）
+
+以下为早期手动构建流程，现今应由 CI 承担。若当前目录旁边存在 `../alice-buildroot/output-target`，`make.sh` 会自动使用其中的 ARM/uClibc sysroot：
+
+```bash
+ALICE_BUILDROOT_OUTPUT=/path/to/alice-buildroot/output-target sh ./make.sh
+```
+
+编译器前端和 SDK 编译器也可以分别覆盖：
+
+```bash
+CC=/path/to/arm-linux-gnueabi-gcc \
+SDK_CC=/path/to/arm-buildroot-linux-uclibcgnueabi-gcc sh ./make.sh
+```
+
+在目标设备上直接运行 `.run` 即会启动 WebUI，并自动安装或升级持久化入口：
+```bash
+/bin/sh ./alice-pusher-bot.run
    ```
    由持久化入口开机拉起时会同时启动 WebUI 和短信监控服务（需已配置有效推送任务），并跳过重复安装；需要移除时在 WebUI 中点击“卸载自启动”。
 
@@ -73,8 +123,16 @@
 - `src/bearssl_transport.c`：Webhook 与 SMTP 共用的 TCP/BearSSL 传输层。
 - `src/alice-pusher-bot.h`：WebUI 调用引擎核心的公共接口。
 - `third_party/bearssl`：构建独立 `libbearssl.so.0` 的 BearSSL 0.6 最小源码子集。
+- `toolchain/host/usr`：Buildroot 2015.08 ARM/uClibc 交叉工具链，sysroot 内已含从设备采集的运行库。
+- `tools/sms-ptrace-helper.c`：设备侧 ptrace 抓取工具源码，由 `make.sh` 编译为 `sms-ptrace`。
+- `tools/make_self_extract.sh`：生成自解压 `.run` 包。
+- `tools/collect-uclibc.ps1`：在连着目标设备的 Windows 机器上采集 uClibc 运行库。
+- `tools/install-uclibc-sysroot.ps1`：把采集结果装入工具链 sysroot。
 - `tests/test_pdu.c`：不连接网络的 PDU 解码与长短信拼合测试。
 - `tests/run_tests.sh`：PDU、HTTPS、SMTP STARTTLS 和隐式 TLS 测试入口。
+- `.github/scripts/build-target.sh`：唯一的交叉构建入口，CI 与发布流程共用。
+- `.github/workflows/ci.yml`：持续集成。
+- `.github/workflows/release.yml`：正式版发布。
 
 ---
 

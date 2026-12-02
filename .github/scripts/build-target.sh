@@ -158,11 +158,27 @@ compile() {
 	export PATH
 
 	log "执行 make.sh"
-	sh ./make.sh
-	rc=$?
-	if [ "$rc" -ne 0 ]; then
-		fail "make.sh 失败，退出码 $rc"
+	# make.sh 的前置检查里有 need_exec readelf：它按 PATH 查找。
+	# 工具链目录已加入 PATH，同时确认宿主也有 readelf 可用。
+	if ! command -v readelf >/dev/null 2>&1; then
+		fail "PATH 中没有 readelf，make.sh 的前置检查会失败（需要 binutils）"
 	fi
+
+	tmp_log=$(mktemp)
+	sh ./make.sh >"$tmp_log" 2>&1
+	rc=$?
+	cat "$tmp_log"
+	if [ "$rc" -ne 0 ]; then
+		# 把 make.sh 自己打印的错误行提取出来，转成 annotation，
+		# 这样即使没有日志下载权限也能看到根因。
+		err_line=$(grep -m 1 '错误' "$tmp_log" 2>/dev/null | tr '\n' ' ')
+		if [ -z "$err_line" ]; then
+			err_line=$(tail -n 5 "$tmp_log" 2>/dev/null | tr '\n' ' ')
+		fi
+		rm -f "$tmp_log"
+		fail "make.sh 失败，退出码 $rc。make.sh 输出：${err_line}"
+	fi
+	rm -f "$tmp_log"
 	log "make.sh 返回 0"
 }
 

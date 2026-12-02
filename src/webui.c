@@ -121,6 +121,7 @@ typedef struct {
     char smtp_security[16];
     int port;
     int long_sms_reassembly;
+    int include_raw_pdu;
 } web_config_t;
 
 typedef struct {
@@ -1601,6 +1602,7 @@ static void load_web_config(web_config_t *cfg) {
     safe_copy(cfg->smtp_port, sizeof(cfg->smtp_port), "587");
     safe_copy(cfg->smtp_security, sizeof(cfg->smtp_security), "starttls");
     cfg->long_sms_reassembly = 1;
+    cfg->include_raw_pdu = 0;
     fp = fopen(DEFAULT_CONFIG_PATH, "r");
     if (!fp) return;
     while (fgets(line, sizeof(line), fp)) {
@@ -1690,6 +1692,8 @@ static void load_web_config(web_config_t *cfg) {
         }
         else if (strcmp(line, "long_sms_reassembly") == 0)
             cfg->long_sms_reassembly = strcmp(eq, "0") != 0;
+        else if (strcmp(line, "include_raw_pdu") == 0)
+            cfg->include_raw_pdu = strcmp(eq, "0") != 0;
     }
     fclose(fp);
     if (!saw_platform) {
@@ -1808,6 +1812,7 @@ static int save_web_config(const web_config_t *cfg) {
     fprintf(fp, "tailtxt=%s\n", esc_tail);
     fprintf(fp, "port=%d\n", cfg->port > 0 ? cfg->port : DEFAULT_WEBUI_PORT);
     fprintf(fp, "long_sms_reassembly=%d\n", cfg->long_sms_reassembly ? 1 : 0);
+    fprintf(fp, "include_raw_pdu=%d\n", cfg->include_raw_pdu ? 1 : 0);
     for (i = 0; i < count; i++)
         write_target_config(fp, i, &cfg->targets[i]);
     if (fclose(fp) != 0)
@@ -2439,6 +2444,7 @@ static int start_service(const char *self_path, const web_config_t *cfg) {
         engine_cfg.target_count = build_engine_target_list(
             cfg, engine_targets, ALICE_ENGINE_MAX_TARGETS);
         engine_cfg.long_sms_reassembly = cfg->long_sms_reassembly ? 1 : 0;
+    engine_cfg.include_raw_pdu = cfg->include_raw_pdu ? 1 : 0;
         rc = alice_engine_start_service(&engine_cfg);
         _exit(rc == 0 ? 0 : 1);
     }
@@ -3231,9 +3237,16 @@ static void render_experimental(int fd, const char *message, int is_error) {
         "<section class=\"panel\"><div class=\"formtop\"><div class=\"title\">长短信自动拼合</div></div><div class=\"pad\">"
         "<form method=\"post\" action=\"/experimental/save\"><label class=\"switchline\"><input style=\"width:auto;height:auto\" type=\"checkbox\" name=\"long_sms_reassembly\" value=\"1\"%s>启用长短信分段拼合</label>"
         "<div class=\"hint\">启用后，带有 UDH 分段信息的短信会按顺序收齐后只推送一次；关闭后恢复每个 PDU 独立推送。</div>"
+        "</div></section>"
+        "<section class=\"panel\"><div class=\"formtop\"><div class=\"title\">原始 PDU 输出</div></div><div class=\"pad\">"
+        "<label class=\"switchline\"><input style=\"width:auto;height:auto\" type=\"checkbox\" name=\"include_raw_pdu\" value=\"1\"%s>在推送消息中附带原始 PDU 十六进制</label>"
+        "<div class=\"hint\">仅供调试。开启后消息末尾会出现“原始PDU十六进制码如下：”及其十六进制串；长短信会按分片顺序拼成完整 PDU。"
+        "该内容会使推送体积显著增加（每片最多数百字节），且明文包含短信原文，请勿在正式使用中开启。"
+        "消息超过推送长度上限时只记录日志、不发送，不会发出截断的内容。</div>"
         "<div class=\"actions\"><button type=\"submit\">保存并应用</button></div></form></div></section>"
         "<section class=\"panel\"><div class=\"formtop\"><div class=\"title\">当前边界</div></div><div class=\"pad\"><div class=\"grid\">"
         "<div class=\"kv\"><div class=\"k\">当前状态</div><div class=\"v\">%s</div></div>"
+        "<div class=\"kv\"><div class=\"k\">原始 PDU</div><div class=\"v\">%s</div></div>"
         "<div class=\"kv\"><div class=\"k\">支持编码</div><div class=\"v\">UCS2、GSM 7-bit</div></div>"
         "<div class=\"kv\"><div class=\"k\">最大段数</div><div class=\"v\">%d 段</div></div>"
         "<div class=\"kv\"><div class=\"k\">最大拼合文本</div><div class=\"v\">%d 字节</div></div>"
@@ -3241,7 +3254,9 @@ static void render_experimental(int fd, const char *message, int is_error) {
         "<div class=\"kv\"><div class=\"k\">超限处理</div><div class=\"v\">记录日志并丢弃未完成内容</div></div>"
         "</div><div class=\"hint\">保存后如果服务正在运行，WebUI 会自动重启短信监控服务使配置立即生效。</div></div></section>",
         cfg.long_sms_reassembly ? " checked" : "",
+        cfg.include_raw_pdu ? " checked" : "",
         cfg.long_sms_reassembly ? "已启用" : "已关闭",
+        cfg.include_raw_pdu ? "已启用" : "已关闭",
         ALICE_ENGINE_CONCAT_MAX_PARTS, ALICE_ENGINE_SMS_MAX_BYTES,
         ALICE_ENGINE_CONCAT_TIMEOUT_SECONDS);
     append_page_end(body, WEB_BODY_MAX);
@@ -3294,6 +3309,7 @@ static void render_status_json(int fd) {
         "\"delivery\":\"%s\",\"target_count\":%d,\"enabled_target_count\":%d,"
         "\"webhook_configured\":%s,\"email_configured\":%s,\"platform\":\"%s\","
         "\"num\":\"%s\",\"port\":%d,\"long_sms_reassembly\":%s,"
+        "\"include_raw_pdu\":%s,"
         "\"concat_max_segments\":%d,\"concat_max_bytes\":%d,\"concat_timeout_seconds\":%d,"
         "\"persistence_mode\":\"%s\","
         "\"payload_ready\":%s,\"payload_path\":\"%s\","
@@ -3309,6 +3325,7 @@ static void render_status_json(int fd) {
         webhook_configured ? "true" : "false",
         email_configured_flag ? "true" : "false",
         platform, num, g_webui_port, cfg.long_sms_reassembly ? "true" : "false",
+        cfg.include_raw_pdu ? "true" : "false",
         ALICE_ENGINE_CONCAT_MAX_PARTS, ALICE_ENGINE_SMS_MAX_BYTES,
         ALICE_ENGINE_CONCAT_TIMEOUT_SECONDS,
         auto_mode,
@@ -3888,6 +3905,8 @@ static void handle_save_experimental(int fd, const char *self_path,
     load_web_config(&cfg);
     form_value(body, "long_sms_reassembly", value, sizeof(value));
     cfg.long_sms_reassembly = strcmp(value, "1") == 0;
+    form_value(body, "include_raw_pdu", value, sizeof(value));
+    cfg.include_raw_pdu = strcmp(value, "1") == 0;
     if (save_web_config(&cfg) < 0) {
         ring_log_append("[WEBUI] experimental config save failed errno=%d",
                         errno);
@@ -3906,8 +3925,8 @@ static void handle_save_experimental(int fd, const char *self_path,
             return;
         }
     }
-    ring_log_append("[WEBUI] long sms reassembly=%d applied restart=%d",
-                    cfg.long_sms_reassembly, was_running);
+    ring_log_append("[WEBUI] long sms reassembly=%d raw pdu=%d applied restart=%d",
+                    cfg.long_sms_reassembly, cfg.include_raw_pdu, was_running);
     render_experimental(fd, was_running ?
                         "配置已保存，短信监控服务已重启。" :
                         "配置已保存，下次启动短信监控服务时生效。", 0);
@@ -4480,6 +4499,7 @@ int main(int argc, char *argv[]) {
         engine_cfg.headtxt = cli_headtxt;
         engine_cfg.tailtxt = cli_tailtxt;
         engine_cfg.long_sms_reassembly = 1;
+        engine_cfg.include_raw_pdu = 0;
         return alice_engine_start_service(&engine_cfg) == 0 ? 0 : 1;
     }
     if (only_send_once_mode || cli_url || cli_txt) {

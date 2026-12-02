@@ -53,6 +53,8 @@ typedef struct {
     const alice_engine_push_target_t *targets;
     size_t target_count;
     int long_sms_reassembly;
+    /* 是否在推送消息末尾附加原始 PDU 十六进制，默认 0（关闭）。 */
+    int include_raw_pdu;
 } alice_engine_service_config_t;
 
 typedef void (*alice_engine_log_fn)(void *ctx, const char *line);

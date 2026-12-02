@@ -30,6 +30,14 @@
 #define SMS_CONCAT_MAX_TEXT ALICE_ENGINE_SMS_MAX_BYTES
 #define SMS_PUSH_MESSAGE_MAX ALICE_ENGINE_PUSH_MESSAGE_MAX
 #define SMS_PAYLOAD_MAX ALICE_ENGINE_PAYLOAD_MAX
+/* 单条 PDU 的十六进制串上限。SMS 有效载荷最大 140 个八位组，
+ * 加 SMSC 前缀等头部后八位组数不超过 176，即 352 个 hex 字符；
+ * 取 384 留少量余量，同时控制静态缓存的内存占用。 */
+#define SMS_RAW_PDU_MAX 384
+/* 长短信各片 PDU 拼回后的缓冲区。取 4 片满额的量级：
+ * 再大就会超过 SMS_PUSH_MESSAGE_MAX 而根本发不出去，
+ * 因此不必按 16 片满额预留，避免在栈紧张的目标设备上占用过多栈空间。 */
+#define SMS_RAW_JOIN_MAX (SMS_RAW_PDU_MAX * 4)
 #define TARGET_MIFI_PATH ALICE_TARGET_MIFI_PATH
 #define TARGET_UFI_PATH ALICE_TARGET_UFI_PATH
 
@@ -71,13 +79,14 @@ static void *g_log_ctx;
 
 static void process_strace_line_for_sms(
     const char *line, const alice_engine_push_target_t *targets,
-    size_t target_count, int long_sms_reassembly);
+    size_t target_count, int long_sms_reassembly, int include_raw_pdu);
 static void expire_concat_assemblies(time_t now);
 
 typedef struct {
     const alice_engine_push_target_t *targets;
     size_t target_count;
     int long_sms_reassembly;
+    int include_raw_pdu;
 } pdu_thread_args_t;
 
 typedef struct {
@@ -175,26 +184,105 @@ static time_t get_next_midnight_epoch(void) {
     return today_midnight + 24 * 3600;
 }
 
+/* 解析 sms-ptrace 的位置，返回 1 表示找到。
+ *
+ * 查找顺序（任一步成功即可）：
+ *   1. 环境变量 ALICE_PUSHER_TRACE_HELPER —— .run 启动器注入，保持原有行为；
+ *   2. 可执行文件同级目录的 sms-ptrace；
+ *   3. 可执行文件同级 lib/sms-ptrace；
+ *   4. /tmp/alice-pusher-bot.sms-ptrace —— .run 的默认解压位置。
+ *
+ * 直接运行裸二进制时，1 必然缺失，靠 2/3/4 自动发现。 */
+static int resolve_trace_helper(char *out, size_t outsz) {
+    char exe_path[PATH_MAX];
+    char dir[PATH_MAX];
+    ssize_t len;
+
+    if (!out || outsz == 0)
+        return 0;
+    out[0] = 0;
+
+    {
+        const char *env_path = getenv("ALICE_PUSHER_TRACE_HELPER");
+        if (env_path && env_path[0]) {
+            safe_copy(out, outsz, env_path);
+            return 1;
+        }
+    }
+
+    /* 通过 /proc/self/exe 取真实路径：裸二进制可能是被软链接调用的，
+     * 直接用 argv[0] 会得到链接路径而不是实际目录。 */
+    len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+    if (len > 0) {
+        char *slash;
+        exe_path[len] = 0;
+        slash = strrchr(exe_path, '/');
+        if (slash) {
+            *slash = 0;
+            safe_copy(dir, sizeof(dir), exe_path);
+        } else {
+            dir[0] = 0;
+        }
+    } else {
+        dir[0] = 0;
+    }
+
+    if (dir[0]) {
+        static const char *const patterns[] = {
+            "%s/sms-ptrace",
+            "%s/lib/sms-ptrace"
+        };
+        size_t i;
+        for (i = 0; i < sizeof(patterns) / sizeof(patterns[0]); i++) {
+            char candidate[PATH_MAX];
+            int n = snprintf(candidate, sizeof(candidate), patterns[i], dir);
+            if (n < 0 || n >= (int)sizeof(candidate))
+                continue;
+            if (access(candidate, X_OK) == 0) {
+                safe_copy(out, outsz, candidate);
+                return 1;
+            }
+        }
+    }
+
+    if (access("/tmp/alice-pusher-bot.sms-ptrace", X_OK) == 0) {
+        safe_copy(out, outsz, "/tmp/alice-pusher-bot.sms-ptrace");
+        return 1;
+    }
+    return 0;
+}
+
+/* 自动发现 helper 是一次性的：子进程在 fork 后无法把日志写回主日志，
+ * 因此把「找不到」的提示留在父进程，用静态标志避免刷屏。 */
+static volatile int g_trace_helper_missing_logged;
+
 static int start_strace_with_pipe(int target_pid, pid_t *out_strace_pid, int *out_read_fd) {
     int fds[2];
+    char helper_path[PATH_MAX];
+    int helper_ok;
+
+    helper_ok = resolve_trace_helper(helper_path, sizeof(helper_path));
+    if (!helper_ok && !g_trace_helper_missing_logged) {
+        g_trace_helper_missing_logged = 1;
+        engine_log("[ENGINE] 未找到 sms-ptrace，短信采集不可用。"
+                   "请使用 output/alice-pusher-bot.run 启动，"
+                   "或把 sms-ptrace 放到程序同目录、"
+                   "或用环境变量 ALICE_PUSHER_TRACE_HELPER 指定其绝对路径。");
+    }
+    if (!helper_ok)
+        return -1;
+
     if (pipe(fds) != 0) return -1;
 
     pid_t child = fork();
     if (child == 0) {
+        char pidstr[16];
         close(fds[0]);
         dup2(fds[1], STDERR_FILENO);
         close(fds[1]);
 
-        char pidstr[16];
-        const char *trace_helper = getenv("ALICE_PUSHER_TRACE_HELPER");
         snprintf(pidstr, sizeof(pidstr), "%d", target_pid);
-        if (!trace_helper || !trace_helper[0]) {
-            static const char message[] =
-                "sms-ptrace helper path is not configured\n";
-            write(STDERR_FILENO, message, sizeof(message) - 1);
-            _exit(127);
-        }
-        execl(trace_helper, "sms-ptrace", "-p", pidstr, (char*)NULL);
+        execl(helper_path, "sms-ptrace", "-p", pidstr, (char*)NULL);
         _exit(127);
     }
 
@@ -558,6 +646,7 @@ int alice_engine_start_service(const alice_engine_service_config_t *cfg) {
     pdu_args.targets = targets;
     pdu_args.target_count = target_count;
     pdu_args.long_sms_reassembly = cfg->long_sms_reassembly ? 1 : 0;
+    pdu_args.include_raw_pdu = cfg->include_raw_pdu ? 1 : 0;
     if (pthread_create(&pdu_thread_id, NULL, pdu_thread_func,
                        &pdu_args) != 0) {
         engine_log("[ENGINE] failed to create PDU thread errno=%d", errno);
@@ -720,7 +809,8 @@ static void* pdu_thread_func(void* arg) {
         char line[MAX_BUFFER_LEN];
         if (strace_queue_pop_line(line, sizeof(line), 1000)) {
             process_strace_line_for_sms(line, args->targets, args->target_count,
-                                        args->long_sms_reassembly);
+                                        args->long_sms_reassembly,
+                                        args->include_raw_pdu);
         } else {
             expire_concat_assemblies(time(NULL));
         }
@@ -750,6 +840,8 @@ typedef struct sms_info {
     unsigned int concat_ref_bytes;
     unsigned int concat_total;
     unsigned int concat_seq;
+    /* 本条 PDU 的完整十六进制串，仅在需要时由 decode_pdu 填充。 */
+    char raw_pdu[SMS_RAW_PDU_MAX];
 } sms_info_t;
 
 enum {
@@ -766,6 +858,8 @@ typedef struct {
     unsigned int received_mask;
     time_t last_seen;
     char parts[SMS_CONCAT_MAX_PARTS][SMS_CONCAT_PART_BYTES];
+    /* 与 parts[] 平行保存每一片的原始 PDU，供拼齐后按序拼接。 */
+    char raw_parts[SMS_CONCAT_MAX_PARTS][SMS_RAW_PDU_MAX];
     int used;
 } sms_concat_assembly_t;
 
@@ -1049,6 +1143,15 @@ static int decode_pdu(const char *pdu, sms_info_t *info) {
     pdu_len = strlen(pdu);
     if (pdu_len < 20 || (pdu_len & 1) != 0)
         return -1;
+    /* 原始 PDU 仅作调试附加信息，超长时截断保存，不影响解码本身。 */
+    if (pdu_len < sizeof(info->raw_pdu)) {
+        memcpy(info->raw_pdu, pdu, pdu_len);
+        info->raw_pdu[pdu_len] = 0;
+    } else {
+        memcpy(info->raw_pdu, pdu, sizeof(info->raw_pdu) - 1);
+        info->raw_pdu[sizeof(info->raw_pdu) - 1] = 0;
+        engine_log("[PDU] raw pdu truncated len=%lu", (unsigned long)pdu_len);
+    }
 
     if (pdu_read_byte(pdu, pdu_len, &pos, &value) < 0)
         return -1;
@@ -1157,14 +1260,17 @@ static int decode_pdu(const char *pdu, sms_info_t *info) {
                             info->text, sizeof(info->text));
 }
 
+/* 合并键只取 sender + 引用号位宽 + 引用号 + 总片数。
+ * 不比对 timestamp：部分设备每片独立打戳，纳入会导致永远无法合并；
+ * 而同一秒内同 ref 的两组长短信会因 total 不同或在齐片后清空槽位而分开。
+ * 过期由 last_seen + SMS_CONCAT_TIMEOUT_SECONDS 兜底。 */
 static int concat_key_matches(const sms_concat_assembly_t *assembly,
                               const sms_info_t *info) {
     return assembly && info && assembly->used &&
            assembly->reference == info->concat_ref &&
            assembly->reference_bytes == info->concat_ref_bytes &&
            assembly->total == info->concat_total &&
-           strcmp(assembly->sender, info->sender) == 0 &&
-           strcmp(assembly->timestamp, info->timestamp) == 0;
+           strcmp(assembly->sender, info->sender) == 0;
 }
 
 static void expire_concat_assemblies(time_t now) {
@@ -1224,7 +1330,8 @@ static sms_concat_assembly_t *find_concat_assembly(const sms_info_t *info,
 }
 
 static int add_concat_segment(const sms_info_t *info, char *assembled,
-                              size_t assembled_sz) {
+                              size_t assembled_sz,
+                              char *raw_out, size_t raw_out_sz) {
     sms_concat_assembly_t *assembly;
     size_t text_len;
     unsigned int bit;
@@ -1232,6 +1339,8 @@ static int add_concat_segment(const sms_info_t *info, char *assembled,
     size_t used = 0;
     time_t now = time(NULL);
 
+    if (raw_out && raw_out_sz)
+        raw_out[0] = 0;
     if (!info || !info->is_concat || !assembled || assembled_sz == 0)
         return -1;
     if (info->concat_total > SMS_CONCAT_MAX_PARTS ||
@@ -1259,6 +1368,10 @@ static int add_concat_segment(const sms_info_t *info, char *assembled,
     }
     safe_copy(assembly->parts[info->concat_seq - 1],
               sizeof(assembly->parts[info->concat_seq - 1]), info->text);
+    /* 每一片的原始 PDU 也按序号留档，供齐片后拼回完整长 PDU。 */
+    safe_copy(assembly->raw_parts[info->concat_seq - 1],
+              sizeof(assembly->raw_parts[info->concat_seq - 1]),
+              info->raw_pdu);
     assembly->received_mask |= bit;
     if (assembly->received_mask != ((1U << assembly->total) - 1U))
         return 0;
@@ -1276,6 +1389,29 @@ static int add_concat_segment(const sms_info_t *info, char *assembled,
         used += part_len;
     }
     assembled[used] = 0;
+
+    if (raw_out && raw_out_sz) {
+        size_t raw_used = 0;
+        int overflow = 0;
+        for (i = 0; i < assembly->total; i++) {
+            size_t part_len = strlen(assembly->raw_parts[i]);
+            if (raw_used + part_len >= raw_out_sz) {
+                overflow = 1;
+                break;
+            }
+            memcpy(raw_out + raw_used, assembly->raw_parts[i], part_len);
+            raw_used += part_len;
+        }
+        if (overflow) {
+            /* 宁可不附加，也不发半截 hex。 */
+            engine_log("[PDU] concat raw pdu too long ref=%u bytes>%lu",
+                       info->concat_ref, (unsigned long)(raw_out_sz - 1));
+            raw_out[0] = 0;
+        } else {
+            raw_out[raw_used] = 0;
+        }
+    }
+
     memset(assembly, 0, sizeof(*assembly));
     return 1;
 }
@@ -2104,6 +2240,7 @@ void alice_engine_build_push_message(char *out, size_t outsz,
 }
 
 static void push_decoded_sms(const sms_info_t *info, const char *text,
+                             const char *raw_pdu, int include_raw_pdu,
                              const alice_engine_push_target_t *targets,
                              size_t target_count) {
     char msg[SMS_PUSH_MESSAGE_MAX];
@@ -2114,13 +2251,29 @@ static void push_decoded_sms(const sms_info_t *info, const char *text,
     if (is_sms_uniq_in_queue(info->sender, info->timestamp, text))
         return;
     add_sms_uniq_to_queue(info->sender, info->timestamp, text);
-    n = snprintf(msg, sizeof(msg),
-                 "[pdu解码后的信息]\n短消息服务中心:%s\n发件人:%s\n时间戳:%s\n短信内容:%s",
-                 info->smsc[0] ? info->smsc : "N/A",
-                 info->sender[0] ? info->sender : "N/A",
-                 info->timestamp[0] ? info->timestamp : "N/A", text);
+    /* 开关关闭时输出的字节序列必须与基线完全一致，因此不追加任何分隔符。 */
+    if (include_raw_pdu && raw_pdu && raw_pdu[0]) {
+        n = snprintf(msg, sizeof(msg),
+                     "[pdu解码后的信息]\n短消息服务中心:%s\n发件人:%s\n时间戳:%s\n短信内容:%s"
+                     "\n\n原始PDU十六进制码如下：\n%s",
+                     info->smsc[0] ? info->smsc : "N/A",
+                     info->sender[0] ? info->sender : "N/A",
+                     info->timestamp[0] ? info->timestamp : "N/A", text,
+                     raw_pdu);
+    } else {
+        n = snprintf(msg, sizeof(msg),
+                     "[pdu解码后的信息]\n短消息服务中心:%s\n发件人:%s\n时间戳:%s\n短信内容:%s",
+                     info->smsc[0] ? info->smsc : "N/A",
+                     info->sender[0] ? info->sender : "N/A",
+                     info->timestamp[0] ? info->timestamp : "N/A", text);
+    }
     if (n < 0 || n >= (int)sizeof(msg)) {
-        engine_log("[PDU] decoded message exceeds push buffer");
+        /* 附带原始 PDU 后更容易超限，此时明确记录并按有无 PDU 区分，
+         * 绝不把截断的半截 hex 发出去。 */
+        engine_log("[PDU] decoded message exceeds push buffer raw_pdu=%d "
+                   "text_bytes=%lu raw_bytes=%lu",
+                   include_raw_pdu ? 1 : 0, (unsigned long)strlen(text),
+                   (unsigned long)(raw_pdu ? strlen(raw_pdu) : 0));
         return;
     }
 
@@ -2161,7 +2314,7 @@ static void push_decoded_sms(const sms_info_t *info, const char *text,
 
 static void process_strace_line_for_sms(
     const char *line, const alice_engine_push_target_t *targets,
-    size_t target_count, int long_sms_reassembly) {
+    size_t target_count, int long_sms_reassembly, int include_raw_pdu) {
     char local[MAX_BUFFER_LEN];
     strncpy(local, line, sizeof(local) - 1);
     local[sizeof(local) - 1] = 0;
@@ -2211,13 +2364,18 @@ static void process_strace_line_for_sms(
                     if (info.text[0]) {
                         if (long_sms_reassembly && info.is_concat) {
                             char assembled[SMS_CONCAT_MAX_TEXT + 1];
-                            int concat_rc = add_concat_segment(&info, assembled,
-                                                               sizeof(assembled));
+                            /* 长 PDU 由各片按序拼接而成，总长可能超过单片上限。 */
+                            char raw_joined[SMS_RAW_JOIN_MAX];
+                            int concat_rc = add_concat_segment(
+                                &info, assembled, sizeof(assembled),
+                                raw_joined, sizeof(raw_joined));
                             if (concat_rc == 1)
-                                push_decoded_sms(&info, assembled, targets,
+                                push_decoded_sms(&info, assembled, raw_joined,
+                                                 include_raw_pdu, targets,
                                                  target_count);
                         } else {
-                            push_decoded_sms(&info, info.text, targets,
+                            push_decoded_sms(&info, info.text, info.raw_pdu,
+                                             include_raw_pdu, targets,
                                              target_count);
                         }
                     }

@@ -22,3 +22,7 @@ __pycache__/
 *.swo
 .DS_Store
 Thumbs.db
+
+# 采集回传的压缩包与临时解包目录
+/tools/uclibc-stage.zip
+/tools/_stage_extract/

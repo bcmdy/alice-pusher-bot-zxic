@@ -432,9 +432,12 @@ function Get-ElfInfo {
 
     $text = [System.Text.Encoding]::ASCII.GetString($bytes)
 
-    $versionMatch = [regex]::Match($text, 'uClibc-\d|uClibc[ \-_]{1,3}(0\.9\.\d+)')
-    if ($versionMatch.Success -and $versionMatch.Groups[1].Success) {
-        $info.UclibcMajor = $versionMatch.Groups[1].Value
+    # 版本串可能写成 "uClibc-0.9.33"，也可能在库里只出现独立的 "0.9.33"。
+    $versionMatch = [regex]::Match($text, 'uClibc[ \-_]{1,3}(0\.9\.\d{1,2})|(?<![0-9.])(0\.9\.\d{1,2})(?![0-9.])')
+    if ($versionMatch.Success) {
+        $captured = $versionMatch.Groups[1].Value
+        if ([string]::IsNullOrEmpty($captured)) { $captured = $versionMatch.Groups[2].Value }
+        $info.UclibcMajor = $captured
     }
 
     $comments = @()

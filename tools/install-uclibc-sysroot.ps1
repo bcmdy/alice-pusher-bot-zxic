@@ -148,8 +148,11 @@ function Get-ElfInfo {
     $info.HardFloat = (($info.Flags -band 0x40100000) -ne 0) -or (($info.Flags -band 0x00000400) -ne 0)
 
     $text = [System.Text.Encoding]::ASCII.GetString($bytes)
-    $m = [regex]::Match($text, 'uClibc[ \-_]{1,3}(0\.9\.\d+)')
-    if ($m.Success) { $info.Uclibc = $m.Groups[1].Value }
+    $m = [regex]::Match($text, 'uClibc[ \-_]{1,3}(0\.9\.\d{1,2})|(?<![0-9.])(0\.9\.\d{1,2})(?![0-9.])')
+    if ($m.Success) {
+        $info.Uclibc = $m.Groups[1].Value
+        if ([string]::IsNullOrEmpty($info.Uclibc)) { $info.Uclibc = $m.Groups[2].Value }
+    }
     $info.GccComments = @([regex]::Matches($text, 'GCC:\s*\([^)]{1,80}\)') | ForEach-Object { $_.Value } | Select-Object -Unique)
 
     if (-not $info.Is32Bit) { $info.Reason = '不是 ELF32'; return $info }

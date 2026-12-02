@@ -97,7 +97,19 @@ trace_helper_tmp="${trace_helper_out}.$$"
 marker="__ALICE_PUSHER_ZIP_PAYLOAD_BELOW__"
 
 trap '' HUP
-mount -o remount,exec /tmp 2>/dev/null || true
+# 仅在 /tmp 确实不可执行时才 remount。部分设备对已正常挂载的分区追加
+# exec 标志后会直接重启，因此先实测一次再决定。
+if [ -d /tmp ]; then
+	probe=/tmp/.alice_exec_probe.$$
+	printf '#!/bin/sh\nexit 0\n' >"$probe" 2>/dev/null &&
+		chmod 755 "$probe" 2>/dev/null || true
+	if [ -x "$probe" ] && "$probe" >/dev/null 2>&1; then
+		:
+	else
+		mount -o remount,exec /tmp 2>/dev/null || true
+	fi
+	rm -f "$probe" 2>/dev/null || true
+fi
 rm -f "$tmp" "$zip"
 rm -rf "$lib_tmp"
 rm -f "$trace_helper_tmp"

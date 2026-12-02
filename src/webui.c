@@ -755,9 +755,67 @@ static int current_exe_path(char *out, size_t outsz) {
     return 0;
 }
 
+/* 判断目录是否允许执行程序。
+ *
+ * 做法：在目录内写一个极小的 shell 脚本并尝试执行。只有 noexec 挂载
+ * 才会失败。用于决定自启动脚本是否需要 remount exec —— 对已可执行的
+ * 挂载重复 remount 在部分设备上会导致重启。 */
+static int directory_exec_usable(const char *dir) {
+    char path[PATH_MAX];
+    char cmd[PATH_MAX + 16];
+    int usable;
+
+    if (!dir || !dir[0])
+        return 0;
+    if (snprintf(path, sizeof(path), "%s/.alice_exec_probe", dir) >=
+        (int)sizeof(path))
+        return 0;
+
+    {
+        FILE *fp = fopen(path, "w");
+        if (!fp)
+            return 0;
+        fputs("#!/bin/sh\nexit 0\n", fp);
+        fclose(fp);
+    }
+    if (chmod(path, 0755) < 0) {
+        unlink(path);
+        return 0;
+    }
+
+    snprintf(cmd, sizeof(cmd), "%s >/dev/null 2>&1", path);
+    usable = (system(cmd) == 0);
+    unlink(path);
+    return usable;
+}
+
+/* 确保 userdata 目录可写。
+ *
+ * 早期实现无条件执行 mount -o remount,rw,exec，但实测某些设备
+ * （如 MF791D，userdata 为 jffs2 rw 且未带 noexec）在该 remount 后
+ * 会直接重启：一是重复 remount 已可写的 jffs2 分区本身有风险，
+ * 二是追加 exec 标志对已有挂载选项的变更容易触发内核缺陷。
+ *
+ * 因此改为：先实测目录可写性，可写就直接返回，完全不做 remount。
+ * 仅在确实不可写时才尝试 remount，且只加 rw，不额外动 exec。 */
 static void remount_userdata_rw(void) {
-    system("mount -o remount,rw,exec " USERDATA_DIR " 2>/dev/null || "
-           "mount -o remount,rw " USERDATA_DIR " 2>/dev/null");
+    char probe[PATH_MAX];
+
+    if (access(USERDATA_DIR, W_OK) == 0)
+        return;
+
+    snprintf(probe, sizeof(probe), "%s/.alice_write_probe", USERDATA_DIR);
+    {
+        FILE *fp = fopen(probe, "w");
+        if (fp) {
+            fclose(fp);
+            unlink(probe);
+            return;
+        }
+    }
+
+    /* 确实不可写，才尝试重新挂载为可写。 */
+    system("mount -o remount,rw " USERDATA_DIR " 2>/dev/null");
 }
 
 static void set_autostart_error(const char *fmt, ...) {
@@ -1360,13 +1418,20 @@ static int install_autostart_payload(int *payload_kind) {
 
 static int write_nv_path_sh_script(int port) {
     char script[4096];
+    const char *tmp_remount;
+
+    /* 只有在 /tmp 确实不可执行时才把 remount 写进自启动脚本。
+     * 部分设备（如 jffs2/tmpfs 且未带 noexec）对已正常挂载的分区
+     * 追加 exec 标志后会直接重启，因此不能无条件 remount。 */
+    tmp_remount = directory_exec_usable("/tmp") ?
+        "" : "mount -o remount,exec /tmp 2>/dev/null || true\n";
 
     snprintf(script, sizeof(script),
         "#!/bin/sh\n"
         "%s\n"
         "PATH=/sbin:/bin:/usr/sbin:/usr/bin\n"
         "trap '' HUP\n"
-        "mount -o remount,exec /tmp 2>/dev/null || true\n"
+        "%s"
         "trim_log() {\n"
         "    [ -f \"$1\" ] || return 0\n"
         "    size=$(wc -c < \"$1\" 2>/dev/null || echo 0)\n"
@@ -1391,7 +1456,7 @@ static int write_nv_path_sh_script(int port) {
         ". /sbin/global.sh\n"
         "path_sh=/sbin\n"
         "%s\n",
-        PUSHER_AUTOSTART_BEGIN, PUSHER_START_MARKER,
+        PUSHER_AUTOSTART_BEGIN, PUSHER_START_MARKER, tmp_remount,
         PUSHER_RUN_PATH, PUSHER_BIN_PATH, port, PUSHER_START_LOG,
         port, PUSHER_START_LOG, PUSHER_START_LOG,
         PUSHER_AUTOSTART_END);

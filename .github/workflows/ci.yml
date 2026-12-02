@@ -39,7 +39,8 @@ jobs:
 
       - name: 运行测试套件
         run: |
-          set -eux
+          # pipefail 让 tee 之前命令的退出码透传，否则测试失败也会显示成功。
+          set -euxo pipefail
           chmod +x tests/run_tests.sh tests/test_tls.sh
           ./tests/run_tests.sh 2>&1 | tee host-tests.log
 
@@ -71,9 +72,46 @@ jobs:
 
       - name: 交叉编译并校验
         run: |
-          set -eux
+          set -euxo pipefail
           chmod +x .github/scripts/build-target.sh
+          # 先删除仓库内已入库的旧二进制：
+          # 否则 make.sh 若中途失败，verify 仍会看到旧文件并通过，
+          # 把过期产物当成新构建上传。
+          rm -f output/alice-pusher-bot output/alice-pusher-bot.run
+          rm -rf output/lib .build
+          # pipefail 让 tee 之前命令的退出码透传，避免管道掩盖失败。
           ./.github/scripts/build-target.sh 2>&1 | tee cross-build.log
+
+      - name: 校验产物确实是本次新构建
+        run: |
+          set -euxo pipefail
+          # 记录构建产物的哈希，确认不是仓库里的旧文件。
+          for f in output/alice-pusher-bot output/alice-pusher-bot.run \
+                   output/lib/libbearssl.so.0; do
+            test -f "$f" || { echo "缺少产物：$f" >&2; exit 1; }
+          done
+          sha256sum output/alice-pusher-bot output/alice-pusher-bot.run \
+                    output/lib/libbearssl.so.0 | tee build-sha256.txt
+
+          # 与仓库中入库的旧二进制对比，相同即说明没有真正重新构建。
+          if git cat-file -e HEAD:output/alice-pusher-bot 2>/dev/null; then
+            OLD=$(git cat-file -p HEAD:output/alice-pusher-bot | sha256sum | awk '{print $1}')
+            NEW=$(sha256sum output/alice-pusher-bot | awk '{print $1}')
+            echo "旧产物 sha256: $OLD"
+            echo "新产物 sha256: $NEW"
+            if [ "$OLD" = "$NEW" ]; then
+              echo "::error::产物与仓库内旧二进制完全相同，说明本次没有真正重新编译"
+              exit 1
+            fi
+          fi
+
+          # 日志必须是完整构建产生的，过小说明中途失败。
+          LOG_SIZE=$(wc -c < cross-build.log)
+          echo "构建日志大小: $LOG_SIZE 字节"
+          if [ "$LOG_SIZE" -lt 2000 ]; then
+            echo "::error::构建日志仅 $LOG_SIZE 字节，构建很可能没有真正执行"
+            exit 1
+          fi
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
@@ -84,6 +122,7 @@ jobs:
             output/alice-pusher-bot.run
             output/lib/libbearssl.so.0
             cross-build.log
+            build-sha256.txt
           if-no-files-found: error
 
   # ---------------------------------------------------------------- 脚本语法检查 --

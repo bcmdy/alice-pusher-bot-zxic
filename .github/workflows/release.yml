@@ -72,9 +72,38 @@ jobs:
 
       - name: 交叉编译并校验
         run: |
-          set -eux
+          set -euxo pipefail
           chmod +x .github/scripts/build-target.sh
-          ./.github/scripts/build-target.sh
+          # 删除仓库内已入库的旧二进制，避免构建失败时旧产物蒙混过关。
+          rm -f output/alice-pusher-bot output/alice-pusher-bot.run
+          rm -rf output/lib .build
+          ./.github/scripts/build-target.sh 2>&1 | tee cross-build.log
+
+      - name: 校验产物确实是本次新构建
+        run: |
+          set -euxo pipefail
+          for f in output/alice-pusher-bot output/alice-pusher-bot.run \
+                   output/lib/libbearssl.so.0; do
+            test -f "$f" || { echo "缺少产物：$f" >&2; exit 1; }
+          done
+
+          if git cat-file -e HEAD:output/alice-pusher-bot 2>/dev/null; then
+            OLD=$(git cat-file -p HEAD:output/alice-pusher-bot | sha256sum | awk '{print $1}')
+            NEW=$(sha256sum output/alice-pusher-bot | awk '{print $1}')
+            echo "旧产物 sha256: $OLD"
+            echo "新产物 sha256: $NEW"
+            if [ "$OLD" = "$NEW" ]; then
+              echo "::error::产物与仓库内旧二进制完全相同，说明本次没有真正重新编译"
+              exit 1
+            fi
+          fi
+
+          LOG_SIZE=$(wc -c < cross-build.log)
+          echo "构建日志大小: $LOG_SIZE 字节"
+          if [ "$LOG_SIZE" -lt 2000 ]; then
+            echo "::error::构建日志仅 $LOG_SIZE 字节，构建很可能没有真正执行"
+            exit 1
+          fi
 
       - name: 生成校验和与版本信息
         run: |

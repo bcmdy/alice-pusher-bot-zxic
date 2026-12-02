@@ -106,6 +106,12 @@ supports_no_fpie() {
 compile() {
 	log "开始交叉编译"
 
+	# 先删掉仓库内已入库的旧二进制。它们会让 verify() 在构建失败时
+	# 依然通过（文件存在且是 ARM），从而把过期产物当成本次构建结果。
+	rm -f "$ROOT_DIR/output/alice-pusher-bot" \
+	      "$ROOT_DIR/output/alice-pusher-bot.run"
+	rm -rf "$ROOT_DIR/output/lib" "$ROOT_DIR/.build"
+
 	DEFAULT_OPT="-Os -flto -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
 	# -fno-pie / -no-pie 需要 gcc 5+；4.9.3 时代用 -fno-PIE 且默认就不产 PIE，
@@ -132,7 +138,9 @@ compile() {
 	PATH="$ROOT_DIR/$TOOLCHAIN/bin:$PATH"
 	export PATH
 
+	log "执行 make.sh"
 	sh ./make.sh
+	log "make.sh 返回 0"
 }
 
 verify() {
@@ -145,6 +153,13 @@ verify() {
 	[ -f "$TARGET" ] || fail "缺少产物：$TARGET"
 	[ -f "$RUNNER" ] || fail "缺少产物：$RUNNER"
 	[ -f "$TLS_LIB" ] || fail "缺少产物：$TLS_LIB"
+
+	# compile() 会先删除旧产物，因此走到这里必然来自本次构建。
+	# 再做一次时间戳兜底：产物必须比脚本自身更新，防止有人改动流程后
+	# 又把仓库内入库的旧二进制误当成构建结果。
+	if [ "$TARGET" -ot "$0" ]; then
+		fail "产物早于构建脚本，疑似仓库内入库的旧二进制而非本次构建结果"
+	fi
 
 	READELF=$READELF_BIN
 	[ -x "$READELF" ] || READELF=readelf

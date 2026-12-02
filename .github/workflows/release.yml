@@ -149,10 +149,13 @@ jobs:
             fi
           fi
 
+          # 仅检查日志非空。此前的 2000 字节阈值在编译无警告时会误报
+          # （关闭 LTO 后警告消失，日志自然变短）。产物是否为新构建
+          # 已由上面的 sha256 对比保证，不必再用日志大小推断。
           LOG_SIZE=$(wc -c < cross-build.log)
           echo "构建日志大小: $LOG_SIZE 字节"
-          if [ "$LOG_SIZE" -lt 2000 ]; then
-            echo "::error::构建日志仅 $LOG_SIZE 字节，构建很可能没有真正执行"
+          if [ "$LOG_SIZE" -lt 100 ]; then
+            echo "::error::构建日志为 $LOG_SIZE 字节，构建很可能没有真正执行"
             exit 1
           fi
 

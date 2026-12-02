@@ -122,45 +122,34 @@ resolve_toolchain() {
 }
 
 resolve_frontend() {
-	# CC 需要同时满足两点：
-	#   1. make.sh 用 $CC -print-file-name=include 定位内部头文件，结果必须存在；
-	#   2. 编译产物要与仓库工具链 4.9.3 的 crt 对象、libgcc.a、ld.bfd 配套。
+	# 编译前端使用宿主的 arm-linux-gnueabi-gcc。
 	#
-	# 仓库自带的 4.9.3 gcc 满足第 2 点，但 sysroot 路径写死导致第 1 点失败；
-	# 宿主较新的 gcc 满足第 1 点，却在混用 4.9.3 启动对象时链接失败。
+	# 这一点由真机验证确定：仓库内能正常运行的 alice-pusher-bot（dd3eb5d 构建，
+	# 137476 字节，e_flags=0x05000200，ET_EXEC）其 .comment 中记录的是
+	# "GCC: (Ubuntu 9.4.0-1ubuntu1~20.04.2)"，即宿主 gcc 作为前端；
+	# 而改用仓库自带 gcc 4.9.3 构建出的产物（141688 字节）在设备上
+	# 一运行就触发设备重启，无法使用。
 	#
-	# 因此优先用仓库 4.9.3 gcc，并显式把 -print-file-name=include 指向它
-	# 自身存在的头文件目录（通过 CC_INCLUDE_DIR 覆盖），这样两处都满足。
-	REPO_GCC_INCLUDE=$(find "$ROOT_DIR/$TOOLCHAIN/lib/gcc" -maxdepth 3 -type d -name include 2>/dev/null | head -n 1)
-
+	# 因此这里必须优先宿主 gcc；同时显式关闭 PIE 以保持 ET_EXEC，
+	# 与已验证可用的产物一致。
 	if [ -n "${ALICE_FRONTEND_CC:-}" ]; then
 		FRONTEND=$ALICE_FRONTEND_CC
 		log "使用显式指定的编译前端：$FRONTEND"
-	elif [ -x "$SDK_CC" ] && [ -n "$REPO_GCC_INCLUDE" ] && [ -d "$REPO_GCC_INCLUDE" ]; then
-		FRONTEND=$SDK_CC
-		log "使用仓库自带 gcc（与 crt/libgcc 版本一致）：$FRONTEND"
 	elif command -v arm-linux-gnueabi-gcc >/dev/null 2>&1; then
 		FRONTEND=$(command -v arm-linux-gnueabi-gcc)
-		log "回退到宿主交叉前端：$FRONTEND"
+		log "使用宿主交叉前端：$FRONTEND"
 	else
-		fail "既没有可用的仓库 gcc，也没有 arm-linux-gnueabi-gcc"
+		fail "未找到 arm-linux-gnueabi-gcc。仓库内已验证可用的构建使用该前端，请安装 gcc-arm-linux-gnueabi"
 	fi
 
 	"$FRONTEND" --version 2>&1 | head -n 1
 
-	# make.sh 把 CC_INCLUDE_DIR 写死为 $CC -print-file-name=include。
-	# 仓库 gcc 因 sysroot 路径写死会返回字面量，这里覆盖成仓库内真实目录。
-	if [ -n "$REPO_GCC_INCLUDE" ] && [ -d "$REPO_GCC_INCLUDE" ]; then
-		include_dir=$REPO_GCC_INCLUDE
-	else
-		include_dir=$("$FRONTEND" -print-file-name=include 2>/dev/null)
-	fi
+	# make.sh 用 CC_INCLUDE_DIR 指定编译器内部头文件目录，支持外部覆盖。
+	include_dir=$("$FRONTEND" -print-file-name=include 2>/dev/null)
 	log "编译器头文件目录：$include_dir"
 	if [ -z "$include_dir" ] || [ ! -d "$include_dir" ]; then
 		fail "无法确定编译器内部头文件目录，实际得到 [$include_dir]"
 	fi
-
-	# make.sh 通过 CC_INCLUDE_DIR 指定编译器内部头文件目录，支持外部覆盖。
 	CC_INCLUDE_DIR="$include_dir"
 	export CC_INCLUDE_DIR
 
@@ -198,24 +187,23 @@ compile() {
 	      "$ROOT_DIR/output/alice-pusher-bot.run"
 	rm -rf "$ROOT_DIR/output/lib" "$ROOT_DIR/.build"
 
-	# 不使用 -flto：CI 的编译前端是较新的 gcc，而 -B 会把仓库工具链
-	# 4.9.3 的 crtbegin.o/libgcc.a 塞进搜索路径，跨版本 LTO 插件不匹配
-	# 时链接器会静默丢弃目标文件，表现为只链进 crt1.o 并报
-	# "undefined reference to main"。关闭 LTO 只损失一点体积优化，
-	# 换来跨版本可复现的链接结果。
-	DEFAULT_OPT="-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
+	# 编译选项与已验证可用的历史产物保持一致：
+	#   -flto 开启（旧产物构建即带 LTO）
+	#   -no-pie / -fno-pie 关闭 PIE，产物为 ET_EXEC
+	# Ubuntu 的 gcc 默认产出 ET_DYN(PIE)，而 uClibc 0.9.33 的加载器
+	# 对 PIE 支持不可靠，且历史可用产物（e_flags=0x05000200, ET_EXEC）
+	# 明确是非 PIE，因此这里必须显式关闭。
+	DEFAULT_OPT="-Os -flto -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables"
 
 	PIE_CFLAGS=
 	if supports_no_fpie; then
 		PIE_CFLAGS="-fno-pie"
 	fi
 
-	LDFLAGS="-Wl,--gc-sections"
+	LDFLAGS="-flto -Wl,--gc-sections"
 	if supports_no_pie; then
 		LDFLAGS="$LDFLAGS -no-pie"
-		log "前端支持 -no-pie，已显式关闭 PIE"
-	else
-		log "前端不支持 -no-pie，依赖其默认非 PIE 行为"
+		log "已显式关闭 PIE"
 	fi
 
 	CFLAGS="$DEFAULT_OPT $PIE_CFLAGS"

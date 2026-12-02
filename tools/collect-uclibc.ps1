@@ -160,7 +160,104 @@ function Resolve-Adb {
     $cmd = Get-Command $Candidate -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
 
+    # Candidate 是默认值 'adb' 时，再去常见位置找一遍。
+    if ($Candidate -eq 'adb') {
+        $common = @(
+            (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'),
+            (Join-Path $env:ProgramFiles 'Android\platform-tools\adb.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Android\platform-tools\adb.exe'),
+            (Join-Path $PSScriptRoot 'platform-tools\adb.exe'),
+            (Join-Path $PSScriptRoot 'adb.exe'),
+            'C:\adb\adb.exe',
+            'C:\platform-tools\adb.exe',
+            'D:\platform-tools\adb.exe'
+        )
+        foreach ($path in $common) {
+            if ($path -and (Test-Path -LiteralPath $path)) {
+                Write-Log ('在常见位置找到 adb：' + $path) 'OK'
+                return (Resolve-Path -LiteralPath $path).Path
+            }
+        }
+
+        $downloaded = Install-PlatformTools
+        if ($downloaded) { return $downloaded }
+    }
+
     throw ('找不到 adb：' + $Candidate + '。请安装 Android platform-tools，或用 -AdbPath 指定 adb.exe 的完整路径。')
+}
+
+# 常见位置都没有 adb 时，下载官方 platform-tools 到脚本目录下的 platform-tools。
+function Install-PlatformTools {
+    param()
+
+    $target = Join-Path $PSScriptRoot 'platform-tools'
+    $adbExe = Join-Path $target 'adb.exe'
+
+    if (Test-Path -LiteralPath $adbExe) {
+        return $adbExe
+    }
+
+    Write-Log '未找到 adb，尝试下载官方 platform-tools（约 10 MB）' 'WARN'
+
+    $url = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
+    $zipPath = Join-Path $env:TEMP ('platform-tools-' + [guid]::NewGuid().ToString('N') + '.zip')
+
+    try {
+        $progress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing -TimeoutSec 300
+        } catch {
+            # 某些环境（旧 .NET、代理、TLS 策略）下 Invoke-WebRequest 会握手失败，退到 curl.exe。
+            Write-Log ('Invoke-WebRequest 失败：' + $_.Exception.Message + '，改用 curl.exe 重试') 'WARN'
+            $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+            if (-not $curl) { throw }
+            & $curl.Source -L --fail --retry 3 --max-time 300 -o $zipPath $url
+            if ($LASTEXITCODE -ne 0) {
+                throw ('curl.exe 下载失败（exit=' + $LASTEXITCODE + '）')
+            }
+        } finally {
+            $ProgressPreference = $progress
+        }
+
+        if (-not (Test-Path -LiteralPath $zipPath)) {
+            Write-Log '下载失败：未生成文件' 'ERROR'
+            return $null
+        }
+        Write-Log ('已下载：' + $zipPath + '（' + (Get-Item -LiteralPath $zipPath).Length + ' 字节）') 'OK'
+
+        $extractDir = Join-Path $env:TEMP ('platform-tools-extract-' + [guid]::NewGuid().ToString('N'))
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+
+        $found = Get-ChildItem -LiteralPath $extractDir -Recurse -Filter 'adb.exe' -File -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if (-not $found) {
+            Write-Log '压缩包内没有找到 adb.exe' 'ERROR'
+            return $null
+        }
+
+        $parent = $found.Directory.FullName
+        if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+        }
+        Copy-Item -LiteralPath $parent -Destination $target -Recurse -Force
+        Write-Log ('platform-tools 已安装到：' + $target) 'OK'
+
+        if (Test-Path -LiteralPath $adbExe) {
+            return $adbExe
+        }
+        return (Join-Path $target 'adb.exe')
+    } catch {
+        Write-Log ('下载 platform-tools 失败：' + $_.Exception.Message) 'ERROR'
+        Write-Log '请手动下载 platform-tools 后用 -AdbPath 指定 adb.exe 路径。' 'ERROR'
+        return $null
+    } finally {
+        if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue }
+        if ($extractDir -and (Test-Path -LiteralPath $extractDir)) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Get-DeviceSerial {

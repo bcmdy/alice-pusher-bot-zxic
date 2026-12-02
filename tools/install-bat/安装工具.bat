@@ -1,14 +1,13 @@
 @echo off
-chcp 65001 >nul
 setlocal enabledelayedexpansion
 title Alice Pusher Bot Installer
 
 rem ============================================================
-rem  Alice Pusher Bot å®‰è£… / å‡çº§ / å¸è½½å·¥å…·
-rem  éœ€è¦ï¼šadb åœ¨ PATH ä¸­ï¼›è®¾å¤‡å·²å¼€å¯ ADB è°ƒè¯•ä¸”é»˜è®¤ root
-rem  ä¾èµ–æ–‡ä»¶ï¼ˆä¸Žæœ¬è„šæœ¬åŒç›®å½•ï¼‰ï¼š
-rem  alice-pusher-bot.run            æŽ¨èï¼Œå†…å«å…¨éƒ¨æ–‡ä»¶
-rem  æˆ–è€…åŒæ—¶å…·å¤‡ä»¥ä¸‹ä¸‰ä¸ªæ–‡ä»¶ï¼š
+rem  Alice Pusher Bot °²×° / Éý¼¶ / Ð¶ÔØ¹¤¾ß
+rem  ÐèÒª£ºadb ÔÚ PATH ÖÐ£»Éè±¸ÒÑ¿ªÆô ADB µ÷ÊÔÇÒÄ¬ÈÏ root
+rem  ÒÀÀµÎÄ¼þ£¨Óë±¾½Å±¾Í¬Ä¿Â¼£©£º
+rem  alice-pusher-bot.run            ÍÆ¼ö£¬ÄÚº¬È«²¿ÎÄ¼þ
+rem  »òÕßÍ¬Ê±¾ß±¸ÒÔÏÂÈý¸öÎÄ¼þ£º
 rem    alice-pusher-bot
 rem    libbearssl.so.0
 rem    sms-ptrace
@@ -31,20 +30,20 @@ set "DEV_PORT=51402"
 :MENU
 cls
 echo ================================================================
-echo Alice Pusher Bot å®‰è£…å·¥å…·
+echo Alice Pusher Bot °²×°¹¤¾ß
 echo ================================================================
 echo.
-echo [0] æ£€æŸ¥çŽ¯å¢ƒ
-echo [1] å®‰è£… / å‡çº§
-echo [2] æŸ¥çœ‹è¿è¡ŒçŠ¶æ€
-echo [3] åœæ­¢æœåŠ¡
-echo [4] å¸è½½
-echo [5] æŸ¥çœ‹æ—¥å¿—
-echo [6] é€€å‡º
+echo [0] ¼ì²é»·¾³
+echo [1] °²×° / Éý¼¶
+echo [2] ²é¿´ÔËÐÐ×´Ì¬
+echo [3] Í£Ö¹·þÎñ
+echo [4] Ð¶ÔØ
+echo [5] ²é¿´ÈÕÖ¾
+echo [6] ÍË³ö
 echo.
-echo å®‰è£…ç›®æ ‡ï¼š%DEV_DIR%
+echo °²×°Ä¿±ê£º%DEV_DIR%
 echo.
-set /p "choice=è¯·é€‰æ‹© (0-6): "
+set /p "choice=ÇëÑ¡Ôñ (0-6): "
 
 if "!choice!"=="0" goto CHECK
 if "!choice!"=="1" goto INSTALL
@@ -54,7 +53,7 @@ if "!choice!"=="4" goto UNINSTALL
 if "!choice!"=="5" goto LOGS
 if "!choice!"=="6" goto END
 echo.
-echo æ— æ•ˆçš„é€‰æ‹©ï¼Œè¯·é‡æ–°è¾“å…¥ã€‚
+echo ÎÞÐ§µÄÑ¡Ôñ£¬ÇëÖØÐÂÊäÈë¡£
 timeout /t 2 >nul
 goto MENU
 
@@ -63,75 +62,75 @@ rem ============================================================
 :CHECK
 cls
 echo ================================================================
-echo çŽ¯å¢ƒæ£€æŸ¥
+echo »·¾³¼ì²é
 echo ================================================================
 echo.
 
-echo [1/6] æ£€æŸ¥ adb ...
+echo [1/6] ¼ì²é adb ...
 where adb >nul 2>&1
 if errorlevel 1 (
-echo å¤±è´¥ï¼šæ‰¾ä¸åˆ° adbï¼Œè¯·å®‰è£… platform-tools å¹¶åŠ å…¥ PATHã€‚
+echo Ê§°Ü£ºÕÒ²»µ½ adb£¬Çë°²×° platform-tools ²¢¼ÓÈë PATH¡£
     goto CHECK_END
 )
-echo é€šè¿‡
+echo Í¨¹ý
 
-echo [2/6] æ£€æŸ¥è®¾å¤‡è¿žæŽ¥ ...
+echo [2/6] ¼ì²éÉè±¸Á¬½Ó ...
 set "SERIAL="
 for /f "skip=1 tokens=1,2" %%a in ('adb devices 2^>nul') do (
     if "%%b"=="device" set "SERIAL=%%a"
 )
 if not defined SERIAL (
-echo å¤±è´¥ï¼šæ²¡æœ‰å¤„äºŽ device çŠ¶æ€çš„è®¾å¤‡ã€‚
-echo è¯·æ£€æŸ¥ USB æ•°æ®çº¿ä¸Žè°ƒè¯•å¼€å…³ã€‚
-echo å¯å°è¯•ï¼šadb kill-server åŽé‡è¯•ã€‚
+echo Ê§°Ü£ºÃ»ÓÐ´¦ÓÚ device ×´Ì¬µÄÉè±¸¡£
+echo Çë¼ì²é USB Êý¾ÝÏßÓëµ÷ÊÔ¿ª¹Ø¡£
+echo ¿É³¢ÊÔ£ºadb kill-server ºóÖØÊÔ¡£
     goto CHECK_END
 )
-echo é€šè¿‡ï¼Œè®¾å¤‡ï¼š!SERIAL!
+echo Í¨¹ý£¬Éè±¸£º!SERIAL!
 
-echo [3/6] æ£€æŸ¥æœ¬æœºæ–‡ä»¶ ...
+echo [3/6] ¼ì²é±¾»úÎÄ¼þ ...
 set "MODE="
 if exist "%RUN_FILE%" set "MODE=run"
 if defined MODE (
     for %%f in ("%RUN_FILE%") do echo   alice-pusher-bot.run : %%~zxf bytes
-echo å°†ä½¿ç”¨è‡ªè§£åŽ‹åŒ…æ–¹å¼å®‰è£…ã€‚
+echo ½«Ê¹ÓÃ×Ô½âÑ¹°ü·½Ê½°²×°¡£
 ) else (
     set "MISSING="
     if not exist "!BIN_FILE!"    set "MISSING=!MISSING! alice-pusher-bot"
     if not exist "!LIB_FILE!"    set "MISSING=!MISSING! libbearssl.so.0"
     if not exist "!HELPER_FILE!" set "MISSING=!MISSING! sms-ptrace"
     if defined MISSING (
-echo å¤±è´¥ï¼šæ²¡æœ‰ .run åŒ…ï¼Œä¸”åŒç›®å½•ç¼ºå°‘ï¼š!MISSING!
-echo è¯·å…ˆç”¨ extract_files.bat ä»Ž .run è§£å‡ºæ‰€éœ€æ–‡ä»¶ã€‚
+echo Ê§°Ü£ºÃ»ÓÐ .run °ü£¬ÇÒÍ¬Ä¿Â¼È±ÉÙ£º!MISSING!
+echo ÇëÏÈÓÃ extract_files.bat ´Ó .run ½â³öËùÐèÎÄ¼þ¡£
         goto CHECK_END
     )
     for %%f in ("!BIN_FILE!") do echo   alice-pusher-bot : %%~zxf bytes
     for %%f in ("!LIB_FILE!") do echo   libbearssl.so.0 : %%~zxf bytes
     for %%f in ("!HELPER_FILE!") do echo   sms-ptrace      : %%~zxf bytes
-echo å°†ä½¿ç”¨è£¸ç¨‹åºæ–¹å¼å®‰è£…ã€‚
+echo ½«Ê¹ÓÃÂã³ÌÐò·½Ê½°²×°¡£
 )
 
-echo [4/6] æ£€æŸ¥ root æƒé™ ...
+echo [4/6] ¼ì²é root È¨ÏÞ ...
 adb shell "id" 2>nul | findstr /i "uid=0" >nul
 if errorlevel 1 (
-echo è­¦å‘Šï¼šæœªæ˜¾ç¤º uid=0ï¼Œå†™å…¥ /mnt/userdata å¯èƒ½å¤±è´¥ã€‚
+echo ¾¯¸æ£ºÎ´ÏÔÊ¾ uid=0£¬Ð´Èë /mnt/userdata ¿ÉÄÜÊ§°Ü¡£
 ) else (
-echo é€šè¿‡
+echo Í¨¹ý
 )
 
-echo [5/6] æ£€æŸ¥è®¾å¤‡æž¶æž„ ...
+echo [5/6] ¼ì²éÉè±¸¼Ü¹¹ ...
 adb shell "uname -m" 2>nul | findstr /i "armv" >nul
 if errorlevel 1 (
-echo è­¦å‘Šï¼šuname -m ä¸æ˜¯ armv*ï¼Œè¯·ç¡®è®¤è¿žæŽ¥çš„æ˜¯ç›®æ ‡è®¾å¤‡ã€‚
+echo ¾¯¸æ£ºuname -m ²»ÊÇ armv*£¬ÇëÈ·ÈÏÁ¬½ÓµÄÊÇÄ¿±êÉè±¸¡£
 ) else (
-echo é€šè¿‡
+echo Í¨¹ý
 )
 
-echo [6/6] æ£€æŸ¥ç›®æ ‡ç›®å½•ä¸Žç©ºé—´ ...
+echo [6/6] ¼ì²éÄ¿±êÄ¿Â¼Óë¿Õ¼ä ...
 adb shell "test -d %DEV_DIR% && echo   exists || echo   absent" 2>nul
 adb shell "df -k /mnt/userdata 2>/dev/null | tail -n 1" 2>nul
 
 echo.
-echo æ£€æŸ¥ç»“æŸã€‚
+echo ¼ì²é½áÊø¡£
 :CHECK_END
 echo.
 pause
@@ -142,7 +141,7 @@ rem ============================================================
 :INSTALL
 cls
 echo ================================================================
-echo å®‰è£… / å‡çº§
+echo °²×° / Éý¼¶
 echo ================================================================
 echo.
 
@@ -155,122 +154,122 @@ goto INSTALL_BARE
 
 rem ---------- Mode 1: self-extracting .run ----------
 :INSTALL_RUN
-echo æ–¹å¼ï¼šè‡ªè§£åŽ‹åŒ…ã€‚
-echo å°†ä¸€å¹¶å®‰è£…ä¸»ç¨‹åºã€libbearssl.so.0 ä¸Ž sms-ptraceï¼Œ
-echo ç¨‹åºç”Ÿæˆçš„å¼€æœºè‡ªå¯åŠ¨èƒ½æ­£ç¡®å¤„ç†åº“è·¯å¾„ã€‚
+echo ·½Ê½£º×Ô½âÑ¹°ü¡£
+echo ½«Ò»²¢°²×°Ö÷³ÌÐò¡¢libbearssl.so.0 Óë sms-ptrace£¬
+echo ³ÌÐòÉú³ÉµÄ¿ª»ú×ÔÆô¶¯ÄÜÕýÈ·´¦Àí¿âÂ·¾¶¡£
 echo.
 
-echo æ­¥éª¤ 1/6ï¼šæ£€æŸ¥è®¾å¤‡ ...
+echo ²½Öè 1/6£º¼ì²éÉè±¸ ...
 adb get-state >nul 2>&1
 if errorlevel 1 (
-echo å¤±è´¥ï¼šADB æœªè¿žæŽ¥ã€‚
+echo Ê§°Ü£ºADB Î´Á¬½Ó¡£
     goto INSTALL_END
 )
-echo é€šè¿‡
+echo Í¨¹ý
 
-echo æ­¥éª¤ 2/6ï¼šåœæ­¢æ­£åœ¨è¿è¡Œçš„å®žä¾‹ ...
+echo ²½Öè 2/6£ºÍ£Ö¹ÕýÔÚÔËÐÐµÄÊµÀý ...
 adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 3/6ï¼šåˆ›å»ºç›®å½•å¹¶ä¸Šä¼  ...
+echo ²½Öè 3/6£º´´½¨Ä¿Â¼²¢ÉÏ´« ...
 adb shell "mkdir -p %DEV_DIR%" >nul 2>&1
 adb push "%RUN_FILE%" "%DEV_RUN%" >nul
 if errorlevel 1 (
-echo å¤±è´¥ï¼šä¸Šä¼  alice-pusher-bot.run å¤±è´¥ã€‚
+echo Ê§°Ü£ºÉÏ´« alice-pusher-bot.run Ê§°Ü¡£
     goto INSTALL_END
 )
 adb shell "chmod 755 %DEV_RUN%" >nul 2>&1
 for %%f in ("%RUN_FILE%") do echo   Uploaded %%~zxf bytes
 
-echo æ­¥éª¤ 4/6ï¼šæ¸…ç†æ—§ç‰ˆé—ç•™æ–‡ä»¶ ...
+echo ²½Öè 4/6£ºÇåÀí¾É°æÒÅÁôÎÄ¼þ ...
 adb shell "rm -f /sbin/strace" >nul 2>&1
 adb shell "sed -i '/\/sbin\/strace/d' /etc/rc 2>/dev/null; true" >nul 2>&1
 adb shell "sed -i '/\/sbin\/alice-pusher-bot/d' /etc/rc 2>/dev/null; true" >nul 2>&1
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 5/6ï¼šé¦–æ¬¡è¿è¡Œä»¥å®‰è£…è‡ªå¯åŠ¨ ...
+echo ²½Öè 5/6£ºÊ×´ÎÔËÐÐÒÔ°²×°×ÔÆô¶¯ ...
 adb shell "cd %DEV_DIR% && nohup /bin/sh %DEV_RUN% >%DEV_LOG% 2>&1 &" >nul 2>&1
-echo å·²å¯åŠ¨ï¼Œç­‰å¾…åˆå§‹åŒ– ...
+echo ÒÑÆô¶¯£¬µÈ´ý³õÊ¼»¯ ...
 timeout /t 8 >nul
 
-echo æ­¥éª¤ 6/6ï¼šå®‰è£…è¾“å‡º ...
+echo ²½Öè 6/6£º°²×°Êä³ö ...
 adb shell "tail -n 30 %DEV_LOG% 2>/dev/null" 2>nul
 goto INSTALL_DONE
 
 
 rem ---------- Mode 2: bare binary ----------
 :INSTALL_BARE
-echo æ–¹å¼ï¼šè£¸ç¨‹åºã€‚
-echo éœ€è¦åŒç›®å½•ä¸‹è¿™ä¸‰ä¸ªæ–‡ä»¶ï¼š
+echo ·½Ê½£ºÂã³ÌÐò¡£
+echo ÐèÒªÍ¬Ä¿Â¼ÏÂÕâÈý¸öÎÄ¼þ£º
 if not exist "!BIN_FILE!" (
-echo [ç¼ºå¤±] alice-pusher-bot
+echo [È±Ê§] alice-pusher-bot
     goto INSTALL_END
 )
 if not exist "!LIB_FILE!" (
-echo [ç¼ºå¤±] libbearssl.so.0
-echo å¿…éœ€ä¾èµ–ï¼Œç¼ºå¤±æ—¶ç¨‹åºæ— æ³•å¯åŠ¨ã€‚
+echo [È±Ê§] libbearssl.so.0
+echo ±ØÐèÒÀÀµ£¬È±Ê§Ê±³ÌÐòÎÞ·¨Æô¶¯¡£
     goto INSTALL_END
 )
 if not exist "!HELPER_FILE!" (
-echo [ç¼ºå¤±] sms-ptrace
-echo è´Ÿè´£æŠ“å–çŸ­ä¿¡ï¼Œç¼ºå¤±æ—¶æœåŠ¡èƒ½è¿è¡Œä½†æ”¶ä¸åˆ°çŸ­ä¿¡ã€‚
+echo [È±Ê§] sms-ptrace
+echo ¸ºÔð×¥È¡¶ÌÐÅ£¬È±Ê§Ê±·þÎñÄÜÔËÐÐµ«ÊÕ²»µ½¶ÌÐÅ¡£
     goto INSTALL_END
 )
 echo.
-echo æ³¨æ„ï¼šè£¸ç¨‹åºæ–¹å¼ä¸‹ï¼Œç¨‹åºè‡ªèº«ç”Ÿæˆçš„è‡ªå¯åŠ¨ä¸ä¼šè®¾ç½®
-echo LD_LIBRARY_PATHï¼Œå› æ­¤é‡å¯åŽå¯èƒ½æ‰¾ä¸åˆ°
-echo libbearssl.so.0 è€Œå¯åŠ¨å¤±è´¥ã€‚æœ¬è„šæœ¬ä¼šé¢å¤–å†™å…¥ä¸€è¡Œä¿åº•å¯åŠ¨é¡¹ã€‚
+echo ×¢Òâ£ºÂã³ÌÐò·½Ê½ÏÂ£¬³ÌÐò×ÔÉíÉú³ÉµÄ×ÔÆô¶¯²»»áÉèÖÃ
+echo LD_LIBRARY_PATH£¬Òò´ËÖØÆôºó¿ÉÄÜÕÒ²»µ½
+echo libbearssl.so.0 ¶øÆô¶¯Ê§°Ü¡£±¾½Å±¾»á¶îÍâÐ´ÈëÒ»ÐÐ±£µ×Æô¶¯Ïî¡£
 echo.
-set /p "go=ç¡®è®¤ç»§ç»­ï¼Ÿ(y/N): "
+set /p "go=È·ÈÏ¼ÌÐø£¿(y/N): "
 if /i not "!go!"=="y" goto INSTALL_END
 
 echo.
-echo æ­¥éª¤ 1/7ï¼šæ£€æŸ¥è®¾å¤‡ ...
+echo ²½Öè 1/7£º¼ì²éÉè±¸ ...
 adb get-state >nul 2>&1
 if errorlevel 1 (
-echo å¤±è´¥ï¼šADB æœªè¿žæŽ¥ã€‚
+echo Ê§°Ü£ºADB Î´Á¬½Ó¡£
     goto INSTALL_END
 )
-echo é€šè¿‡
+echo Í¨¹ý
 
-echo æ­¥éª¤ 2/7ï¼šåœæ­¢æ­£åœ¨è¿è¡Œçš„å®žä¾‹ ...
+echo ²½Öè 2/7£ºÍ£Ö¹ÕýÔÚÔËÐÐµÄÊµÀý ...
 adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 3/7ï¼šåˆ›å»ºç›®å½• ...
+echo ²½Öè 3/7£º´´½¨Ä¿Â¼ ...
 adb shell "mkdir -p %DEV_DIR%" >nul 2>&1
 adb shell "test -d %DEV_DIR%" >nul 2>&1
 if errorlevel 1 (
-echo å¤±è´¥ï¼šæ— æ³•åˆ›å»º %DEV_DIR%
-echo è¯·ç¡®è®¤è®¾å¤‡å·² root ä¸” /mnt/userdata å¯å†™ã€‚
+echo Ê§°Ü£ºÎÞ·¨´´½¨ %DEV_DIR%
+echo ÇëÈ·ÈÏÉè±¸ÒÑ root ÇÒ /mnt/userdata ¿ÉÐ´¡£
     goto INSTALL_END
 )
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 4/7ï¼šä¸Šä¼ æ–‡ä»¶ ...
+echo ²½Öè 4/7£ºÉÏ´«ÎÄ¼þ ...
 adb push "!BIN_FILE!" "%DEV_BIN%" >nul
 if errorlevel 1 (
-echo å¤±è´¥ï¼šä¸Šä¼ ä¸»ç¨‹åºå¤±è´¥ã€‚
+echo Ê§°Ü£ºÉÏ´«Ö÷³ÌÐòÊ§°Ü¡£
     goto INSTALL_END
 )
 adb push "!LIB_FILE!" "%DEV_LIB%" >nul
 if errorlevel 1 (
-echo å¤±è´¥ï¼šä¸Šä¼  libbearssl.so.0 å¤±è´¥ã€‚
+echo Ê§°Ü£ºÉÏ´« libbearssl.so.0 Ê§°Ü¡£
     goto INSTALL_END
 )
 adb push "!HELPER_FILE!" "%DEV_HELPER%" >nul
 if errorlevel 1 (
-echo å¤±è´¥ï¼šä¸Šä¼  sms-ptrace å¤±è´¥ã€‚
+echo Ê§°Ü£ºÉÏ´« sms-ptrace Ê§°Ü¡£
     goto INSTALL_END
 )
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 5/7ï¼šè®¾ç½®æƒé™ ...
+echo ²½Öè 5/7£ºÉèÖÃÈ¨ÏÞ ...
 adb shell "chmod 755 %DEV_BIN% %DEV_LIB% %DEV_HELPER%" >nul 2>&1
 adb shell "ls -l %DEV_DIR%" 2>nul
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 6/7ï¼šæ¸…ç†æ—§ç‰ˆå¹¶å†™å…¥ä¿åº•å¯åŠ¨é¡¹ ...
+echo ²½Öè 6/7£ºÇåÀí¾É°æ²¢Ð´Èë±£µ×Æô¶¯Ïî ...
 adb shell "rm -f /sbin/strace" >nul 2>&1
 adb shell "sed -i '/\/sbin\/strace/d' /etc/rc 2>/dev/null; true" >nul 2>&1
 adb shell "sed -i '/\/sbin\/alice-pusher-bot/d' /etc/rc 2>/dev/null; true" >nul 2>&1
@@ -281,20 +280,20 @@ set "RC_FRAG=%TEMP%\alice_pusher_rc_frag.txt"
 >> "%RC_FRAG%" echo cd %DEV_DIR% ^&^& LD_LIBRARY_PATH=%DEV_DIR% ALICE_PUSHER_TRACE_HELPER=%DEV_HELPER% %DEV_BIN% -w --start-service -L %DEV_PORT% ^>^> /tmp/alice_pusher_autostart.out 2^>^&1 ^&
 adb push "%RC_FRAG%" /tmp/alice_pusher_rc_frag.txt >nul 2>&1
 if errorlevel 1 (
-echo è­¦å‘Šï¼šæŽ¨é€å¯åŠ¨ç‰‡æ®µå¤±è´¥ï¼Œå·²è·³è¿‡ä¿åº•å¯åŠ¨é¡¹ã€‚
+echo ¾¯¸æ£ºÍÆËÍÆô¶¯Æ¬¶ÎÊ§°Ü£¬ÒÑÌø¹ý±£µ×Æô¶¯Ïî¡£
 ) else (
     adb shell "cat /tmp/alice_pusher_rc_frag.txt >> /etc/rc; rm -f /tmp/alice_pusher_rc_frag.txt" >nul 2>&1
-echo å·²å†™å…¥ä¿åº•å¯åŠ¨é¡¹
+echo ÒÑÐ´Èë±£µ×Æô¶¯Ïî
 )
 del "%RC_FRAG%" >nul 2>&1
-echo å®Œæˆ
+echo Íê³É
 
-echo æ­¥éª¤ 7/7ï¼šé¦–æ¬¡è¿è¡Œä»¥å®‰è£…è‡ªå¯åŠ¨ ...
+echo ²½Öè 7/7£ºÊ×´ÎÔËÐÐÒÔ°²×°×ÔÆô¶¯ ...
 adb shell "cd %DEV_DIR% && LD_LIBRARY_PATH=%DEV_DIR% ALICE_PUSHER_TRACE_HELPER=%DEV_HELPER% nohup %DEV_BIN% >%DEV_LOG% 2>&1 &" >nul 2>&1
-echo å·²å¯åŠ¨ï¼Œç­‰å¾…åˆå§‹åŒ– ...
+echo ÒÑÆô¶¯£¬µÈ´ý³õÊ¼»¯ ...
 timeout /t 8 >nul
 echo.
-echo å®‰è£…è¾“å‡ºï¼š
+echo °²×°Êä³ö£º
 adb shell "tail -n 30 %DEV_LOG% 2>/dev/null" 2>nul
 goto INSTALL_DONE
 
@@ -302,14 +301,14 @@ goto INSTALL_DONE
 :INSTALL_DONE
 echo.
 echo ================================================================
-echo å®‰è£…å®Œæˆ
+echo °²×°Íê³É
 echo ================================================================
-echo ç¨‹åºç›®å½•ï¼š/mnt/userdata/alice_pusher
-echo é…ç½®æ–‡ä»¶ï¼š/mnt/userdata/etc_rw/alice_pusher.conf
-echo è¿è¡Œæ—¥å¿—ï¼š/tmp/alice_pusher.log
-echo é»˜è®¤ç«¯å£ï¼š%DEV_PORT%
+echo ³ÌÐòÄ¿Â¼£º/mnt/userdata/alice_pusher
+echo ÅäÖÃÎÄ¼þ£º/mnt/userdata/etc_rw/alice_pusher.conf
+echo ÔËÐÐÈÕÖ¾£º/tmp/alice_pusher.log
+echo Ä¬ÈÏ¶Ë¿Ú£º%DEV_PORT%
 echo.
-echo æµè§ˆå™¨è®¿é—® http://è®¾å¤‡IP:%DEV_PORT% é…ç½®æŽ¨é€ä»»åŠ¡ã€‚
+echo ä¯ÀÀÆ÷·ÃÎÊ http://Éè±¸IP:%DEV_PORT% ÅäÖÃÍÆËÍÈÎÎñ¡£
 echo.
 :INSTALL_END
 echo.
@@ -321,22 +320,22 @@ rem ============================================================
 :STATUS
 cls
 echo ================================================================
-echo è¿è¡ŒçŠ¶æ€
+echo ÔËÐÐ×´Ì¬
 echo ================================================================
 echo.
-echo --- è¿›ç¨‹ ---
+echo --- ½ø³Ì ---
 adb shell "ps 2>/dev/null | grep alice | grep -v grep" 2>nul
 echo.
-echo --- ç¨‹åºç›®å½• ---
+echo --- ³ÌÐòÄ¿Â¼ ---
 adb shell "ls -l %DEV_DIR% 2>/dev/null" 2>nul
 echo.
-echo --- è‡ªå¯åŠ¨è„šæœ¬ ---
+echo --- ×ÔÆô¶¯½Å±¾ ---
 adb shell "cat %DEV_DIR%/global.sh 2>/dev/null | head -n 20" 2>nul
 echo.
-echo --- /etc/rc ç›¸å…³è¡Œ ---
+echo --- /etc/rc Ïà¹ØÐÐ ---
 adb shell "grep -n alice /etc/rc 2>/dev/null" 2>nul
 echo.
-echo --- ç›‘å¬ç«¯å£ ---
+echo --- ¼àÌý¶Ë¿Ú ---
 adb shell "netstat -lntp 2>/dev/null | grep alice" 2>nul
 echo.
 pause
@@ -347,12 +346,12 @@ rem ============================================================
 :STOP
 cls
 echo ================================================================
-echo åœæ­¢æœåŠ¡
+echo Í£Ö¹·þÎñ
 echo ================================================================
 echo.
 adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
 timeout /t 2 >nul
-echo å·²å‘é€åœæ­¢ä¿¡å·ã€‚å½“å‰è¿›ç¨‹ï¼š
+echo ÒÑ·¢ËÍÍ£Ö¹ÐÅºÅ¡£µ±Ç°½ø³Ì£º
 adb shell "ps 2>/dev/null | grep alice | grep -v grep" 2>nul
 echo.
 pause
@@ -363,42 +362,42 @@ rem ============================================================
 :UNINSTALL
 cls
 echo ================================================================
-echo å¸è½½
+echo Ð¶ÔØ
 echo ================================================================
 echo.
-echo å°†æ‰§è¡Œï¼š
-echo 1. åœæ­¢è¿è¡Œä¸­çš„æœåŠ¡
-echo 2. åˆ é™¤ /mnt/userdata/alice_pusher
-echo 3. æ¸…ç† /etc/rc ä¸­çš„ç›¸å…³å¯åŠ¨é¡¹
-echo 4. æ¸…ç† /tmp ä¸‹çš„è¿è¡Œæ–‡ä»¶
+echo ½«Ö´ÐÐ£º
+echo 1. Í£Ö¹ÔËÐÐÖÐµÄ·þÎñ
+echo 2. É¾³ý /mnt/userdata/alice_pusher
+echo 3. ÇåÀí /etc/rc ÖÐµÄÏà¹ØÆô¶¯Ïî
+echo 4. ÇåÀí /tmp ÏÂµÄÔËÐÐÎÄ¼þ
 echo.
-echo é…ç½®æ–‡ä»¶ alice_pusher.conf é»˜è®¤ä¿ç•™ã€‚
+echo ÅäÖÃÎÄ¼þ alice_pusher.conf Ä¬ÈÏ±£Áô¡£
 echo.
-set /p "confirm=ç¡®è®¤å¸è½½ï¼Ÿ(y/N): "
+set /p "confirm=È·ÈÏÐ¶ÔØ£¿(y/N): "
 if /i not "!confirm!"=="y" (
-echo å·²å–æ¶ˆã€‚
+echo ÒÑÈ¡Ïû¡£
     pause
     goto MENU
 )
 
 echo.
-echo æ­¥éª¤ 1/4ï¼šåœæ­¢æœåŠ¡ ...
+echo ²½Öè 1/4£ºÍ£Ö¹·þÎñ ...
 adb shell "killall alice-pusher-bot 2>/dev/null; killall sms-ptrace 2>/dev/null; true" >nul 2>&1
 
-echo æ­¥éª¤ 2/4ï¼šåˆ é™¤ç¨‹åºç›®å½• ...
+echo ²½Öè 2/4£ºÉ¾³ý³ÌÐòÄ¿Â¼ ...
 adb shell "rm -rf %DEV_DIR%" >nul 2>&1
 
-echo æ­¥éª¤ 3/4ï¼šæ¸…ç†å¯åŠ¨é¡¹ ...
+echo ²½Öè 3/4£ºÇåÀíÆô¶¯Ïî ...
 adb shell "sed -i '/alice_pusher/d' /etc/rc 2>/dev/null; true" >nul 2>&1
 adb shell "sed -i '/alice-pusher-bot/d' /etc/rc 2>/dev/null; true" >nul 2>&1
 adb shell "rm -f /mnt/userdata/alice_pusher_autostart.sh" >nul 2>&1
 adb shell "rm -f /mnt/userdata/alice-pusher-bot /mnt/userdata/alice-pusher-bot.run" >nul 2>&1
 
-echo æ­¥éª¤ 4/4ï¼šæ¸…ç†ä¸´æ—¶æ–‡ä»¶ ...
+echo ²½Öè 4/4£ºÇåÀíÁÙÊ±ÎÄ¼þ ...
 adb shell "rm -f /tmp/alice_pusher.log /tmp/alice_pusher.log.lock /tmp/alice_pusher_service.pid /tmp/zte_strace.pid /tmp/alice-pusher-bot /tmp/alice-pusher-bot.sms-ptrace" >nul 2>&1
 
 echo.
-echo å¸è½½å®Œæˆã€‚éªŒè¯ç»“æžœï¼š
+echo Ð¶ÔØÍê³É¡£ÑéÖ¤½á¹û£º
 adb shell "ls %DEV_DIR% 2>/dev/null || echo   program folder removed" 2>nul
 adb shell "grep -n alice /etc/rc 2>/dev/null || echo   no entries left in /etc/rc" 2>nul
 echo.
@@ -410,13 +409,13 @@ rem ============================================================
 :LOGS
 cls
 echo ================================================================
-echo æ—¥å¿—
+echo ÈÕÖ¾
 echo ================================================================
 echo.
-echo --- /tmp/alice_pusher.log æœ€åŽ 50 è¡Œ ---
+echo --- /tmp/alice_pusher.log ×îºó 50 ÐÐ ---
 adb shell "tail -n 50 /tmp/alice_pusher.log 2>/dev/null || echo no log file" 2>nul
 echo.
-echo --- å®‰è£…è¾“å‡ºæœ€åŽ 20 è¡Œ ---
+echo --- °²×°Êä³ö×îºó 20 ÐÐ ---
 adb shell "tail -n 20 /tmp/alice_pusher_install.log 2>/dev/null || echo none" 2>nul
 echo.
 pause

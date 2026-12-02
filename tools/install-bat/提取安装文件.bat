@@ -1,17 +1,16 @@
 @echo off
-chcp 65001 >nul
 setlocal enabledelayedexpansion
-title ä» .run æå–å®‰è£…æ–‡ä»¶
+title ´Ó .run ÌáÈ¡°²×°ÎÄ¼ş
 
 rem ============================================================
-rem  ä» alice-pusher-bot.run ä¸­æå–å®‰è£…æ‰€éœ€çš„ä¸‰ä¸ªæ–‡ä»¶ï¼š
+rem  ´Ó alice-pusher-bot.run ÖĞÌáÈ¡°²×°ËùĞèµÄÈı¸öÎÄ¼ş£º
 rem    alice-pusher-bot
 rem    libbearssl.so.0
 rem    sms-ptrace
-rem  æå–åˆ°æœ¬è„šæœ¬æ‰€åœ¨ç›®å½•ï¼Œä¾› å®‰è£…å·¥å…·.bat ä½¿ç”¨ã€‚
+rem  ÌáÈ¡µ½±¾½Å±¾ËùÔÚÄ¿Â¼£¬¹© °²×°¹¤¾ß.bat Ê¹ÓÃ¡£
 rem
-rem  ç”¨æ³•ï¼šæå–å®‰è£…æ–‡ä»¶.bat [runæ–‡ä»¶è·¯å¾„]
-rem  é»˜è®¤ï¼šåŒç›®å½•ä¸‹çš„ alice-pusher-bot.run
+rem  ÓÃ·¨£ºÌáÈ¡°²×°ÎÄ¼ş.bat [runÎÄ¼şÂ·¾¶]
+rem  Ä¬ÈÏ£ºÍ¬Ä¿Â¼ÏÂµÄ alice-pusher-bot.run
 rem ============================================================
 
 set "SCRIPT_DIR=%~dp0"
@@ -20,28 +19,28 @@ set "RUN_FILE=%~1"
 if not defined RUN_FILE set "RUN_FILE=%SCRIPT_DIR%alice-pusher-bot.run"
 
 echo ================================================================
-echo                ä» .run æå–å®‰è£…æ–‡ä»¶
+echo                ´Ó .run ÌáÈ¡°²×°ÎÄ¼ş
 echo ================================================================
 echo.
 
 if not exist "%RUN_FILE%" (
-    echo é”™è¯¯ï¼šæ‰¾ä¸åˆ°æ–‡ä»¶ %RUN_FILE%
+    echo ´íÎó£ºÕÒ²»µ½ÎÄ¼ş %RUN_FILE%
     echo.
-    echo è¯·æŠŠ alice-pusher-bot.run ä¸æœ¬è„šæœ¬æ”¾åœ¨åŒä¸€ç›®å½•ï¼Œ
-    echo æˆ–æŠŠ .run æ–‡ä»¶ç›´æ¥æ‹–åˆ°æœ¬è„šæœ¬ä¸Šè¿è¡Œã€‚
+    echo Çë°Ñ alice-pusher-bot.run Óë±¾½Å±¾·ÅÔÚÍ¬Ò»Ä¿Â¼£¬
+    echo »ò°Ñ .run ÎÄ¼şÖ±½ÓÍÏµ½±¾½Å±¾ÉÏÔËĞĞ¡£
     goto END
 )
-echo æºæ–‡ä»¶ï¼š%RUN_FILE%
-for %%f in ("%RUN_FILE%") do echo å¤§å°  ï¼š%%~zf å­—èŠ‚
+echo Ô´ÎÄ¼ş£º%RUN_FILE%
+for %%f in ("%RUN_FILE%") do echo ´óĞ¡  £º%%~zf ×Ö½Ú
 echo.
 
 where powershell >nul 2>&1
 if errorlevel 1 (
-    echo é”™è¯¯ï¼šéœ€è¦ PowerShell æ‰èƒ½è§£åŒ…ã€‚
+    echo ´íÎó£ºĞèÒª PowerShell ²ÅÄÜ½â°ü¡£
     goto END
 )
 
-echo æ­£åœ¨è§£åŒ… ...
+echo ÕıÔÚ½â°ü ...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference='Stop';" ^
   "$run='%RUN_FILE%';" ^
@@ -49,39 +48,39 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$bytes=[System.IO.File]::ReadAllBytes($run);" ^
   "$zipStart=-1;" ^
   "for($i=0;$i -lt $bytes.Length-4;$i++){ if($bytes[$i] -eq 0x50 -and $bytes[$i+1] -eq 0x4B -and $bytes[$i+2] -eq 0x03 -and $bytes[$i+3] -eq 0x04){ $zipStart=$i; break } }" ^
-  "if($zipStart -lt 0){ throw 'åœ¨ .run ä¸­æœªæ‰¾åˆ° zip è½½è·' }" ^
+  "if($zipStart -lt 0){ throw 'ÔÚ .run ÖĞÎ´ÕÒµ½ zip ÔØºÉ' }" ^
   "$tmp=Join-Path $env:TEMP ('apb_'+[guid]::NewGuid().ToString('N')+'.zip');" ^
   "$payload=New-Object byte[] ($bytes.Length-$zipStart);" ^
   "[Array]::Copy($bytes,$zipStart,$payload,0,$payload.Length);" ^
   "[System.IO.File]::WriteAllBytes($tmp,$payload);" ^
   "Add-Type -AssemblyName System.IO.Compression.FileSystem;" ^
   "$arc=[System.IO.Compression.ZipFile]::OpenRead($tmp);" ^
-  "foreach($e in $arc.Entries){ $dest=Join-Path $out $e.Name; [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e,$dest,$true); Write-Host ('  æå–: '+$e.Name+' ('+$e.Length+' å­—èŠ‚)') };" ^
+  "foreach($e in $arc.Entries){ $dest=Join-Path $out $e.Name; [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e,$dest,$true); Write-Host ('  ÌáÈ¡: '+$e.Name+' ('+$e.Length+' ×Ö½Ú)') };" ^
   "$arc.Dispose(); Remove-Item $tmp -Force"
 
 if errorlevel 1 (
     echo.
-    echo è§£åŒ…å¤±è´¥ã€‚
+    echo ½â°üÊ§°Ü¡£
     goto END
 )
 
 echo.
-echo æ£€æŸ¥ç»“æœï¼š
+echo ¼ì²é½á¹û£º
 set "OK=1"
 for %%n in (alice-pusher-bot libbearssl.so.0 sms-ptrace) do (
     if exist "%SCRIPT_DIR%%%n" (
-        for %%f in ("%SCRIPT_DIR%%%n") do echo   [OK]    %%n  %%~zf å­—èŠ‚
+        for %%f in ("%SCRIPT_DIR%%%n") do echo   [OK]    %%n  %%~zf ×Ö½Ú
     ) else (
-        echo   [ç¼ºå¤±]  %%n
+        echo   [È±Ê§]  %%n
         set "OK=0"
     )
 )
 
 echo.
 if "!OK!"=="1" (
-    echo ä¸‰ä¸ªæ–‡ä»¶å·²å°±ç»ªï¼Œå¯ç›´æ¥è¿è¡Œ å®‰è£…å·¥å…·.batã€‚
+    echo Èı¸öÎÄ¼şÒÑ¾ÍĞ÷£¬¿ÉÖ±½ÓÔËĞĞ °²×°¹¤¾ß.bat¡£
 ) else (
-    echo æœ‰æ–‡ä»¶ç¼ºå¤±ï¼Œè¯·æ£€æŸ¥ .run æ˜¯å¦å®Œæ•´ã€‚
+    echo ÓĞÎÄ¼şÈ±Ê§£¬Çë¼ì²é .run ÊÇ·ñÍêÕû¡£
 )
 
 :END

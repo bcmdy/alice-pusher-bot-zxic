@@ -21,11 +21,14 @@
 
 > **本项目不在本地编译或测试。** 所有编译与测试均由远程 GitHub Actions 完成，详见 [持续集成](#持续集成) 与仓库根目录的 `AGENTS.md`。
 
-本项目在 Linux 上交叉编译，目标运行环境为 ARMv7/uClibc。构建需要：
+本项目在 Linux 上交叉编译，目标运行环境为 ARMv7/uClibc。构建只需要：
 
-- 可运行的 `arm-linux-gnueabi-gcc`（GCC 9 或更新版本）和 `readelf`
-- 工具链 `toolchain/host/usr/` 中与设备 ABI 匹配的 ARM/uClibc sysroot
-- Python 3
+- 仓库自带的工具链 `toolchain/host/usr/`（含 4.9.3 交叉 gcc、crt 对象、libgcc 与 sysroot）
+- Python 3 与 `readelf`
+
+不需要额外安装 `arm-linux-gnueabi-gcc`：编译前端就用仓库自带的那套，
+这样编译器、crt 启动对象、`libgcc.a` 与 `ld.bfd` 版本完全一致，避免混用
+导致的链接失败。
 
 ---
 
@@ -37,17 +40,21 @@
 ./.github/scripts/build-target.sh
 ```
 
-脚本会自动处理两件容易出错的事：
+脚本会自动处理几件容易出错的事：
 
-- 仓库自带的 gcc 编译时 `--with-sysroot` 指向构建机路径 `/root/buildroot-2015.08.1/...`，在本机并不存在，因此脚本显式传入 `UCLIBC_SYSROOT` 与 `UCLIBC_RUNTIME_DIR`。
-- Ubuntu 的 gcc 默认开启 PIE，而 uClibc 0.9.33 的动态加载器对 PIE 支持不可靠，脚本会关闭 PIE 产出 `ET_EXEC`，与历史产物保持一致。
+- 仓库以 `core.symlinks=false` 提交，`toolchain` 内的符号链接在 Windows 上被存成了文本文件。脚本按内容把它们还原成真正的符号链接，否则 `cc1` 会报 `libmpfr.so.4: cannot open shared object file`。
+- 仓库 gcc 的 `-print-file-name=include` 返回构建机路径，脚本改用仓库内真实的 include 目录并经 `CC_INCLUDE_DIR` 传入。
+- 仓库 gcc 的 `--with-sysroot` 指向 `/root/buildroot-2015.08.1/...`，脚本显式传入 `UCLIBC_SYSROOT` 与 `UCLIBC_RUNTIME_DIR`。
+- 构建时把 `toolchain/host/usr/lib` 加入 `LD_LIBRARY_PATH`，供 `cc1` 加载 `libmpfr`/`libgmp`/`libmpc`。
+- 关闭 PIE 产出 `ET_EXEC`，与历史产物保持一致（uClibc 0.9.33 的动态加载器对 PIE 支持不可靠）。
 
-如需手动调用 `make.sh`，注意它需要外部提供 sysroot 与运行库目录：
+如需手动调用 `make.sh`，注意它需要外部提供 sysroot、运行库目录与头文件目录：
 
 ```bash
 UCLIBC_SYSROOT=$PWD/toolchain/host/usr/arm-buildroot-linux-uclibcgnueabi/sysroot \
 UCLIBC_RUNTIME_DIR=$PWD/toolchain/host/usr/lib/gcc/arm-buildroot-linux-uclibcgnueabi/4.9.3 \
-CC=/usr/bin/arm-linux-gnueabi-gcc \
+CC_INCLUDE_DIR=$PWD/toolchain/host/usr/lib/gcc/arm-buildroot-linux-uclibcgnueabi/4.9.3/include \
+LD_LIBRARY_PATH=$PWD/toolchain/host/usr/lib \
 sh ./make.sh
 ```
 
@@ -101,18 +108,20 @@ git push origin v1.0.0
 ALICE_BUILDROOT_OUTPUT=/path/to/alice-buildroot/output-target sh ./make.sh
 ```
 
-编译器前端和 SDK 编译器也可以分别覆盖：
+编译器前端和 SDK 编译器仍可分别覆盖（一般无需这么做）：
 
 ```bash
-CC=/path/to/arm-linux-gnueabi-gcc \
+CC=/path/to/arm-buildroot-linux-uclibcgnueabi-gcc \
 SDK_CC=/path/to/arm-buildroot-linux-uclibcgnueabi-gcc sh ./make.sh
 ```
 
 在目标设备上直接运行 `.run` 即会启动 WebUI，并自动安装或升级持久化入口：
+
 ```bash
 /bin/sh ./alice-pusher-bot.run
-   ```
-   由持久化入口开机拉起时会同时启动 WebUI 和短信监控服务（需已配置有效推送任务），并跳过重复安装；需要移除时在 WebUI 中点击“卸载自启动”。
+```
+
+由持久化入口开机拉起时会同时启动 WebUI 和短信监控服务（需已配置有效推送任务），并跳过重复安装；需要移除时在 WebUI 中点击“卸载自启动”。
 
 ---
 

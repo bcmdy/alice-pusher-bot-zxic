@@ -56,25 +56,44 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: host-tests
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
-          # 标签触发时确保检出的是标签指向的提交。
+          # 标签已存在时检出标签；手动触发且标签尚不存在时检出当前分支，
+          # 由后面的 gh release create 基于该提交创建标签。
           ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: 确定版本号
+        id: ver
+        run: |
+          set -eux
+          # 标签触发时用标签名；手动触发时必须提供输入，不能回退到分支名
+          # （workflow_dispatch 下 github.ref_name 是分支名，会误用 main）。
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ github.event.inputs.tag }}"
+            if [ -z "$VERSION" ]; then
+              echo "::error::workflow_dispatch 必须提供 tag 输入"
+              exit 1
+            fi
+          else
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          case "$VERSION" in
+          v*) ;;
+          *) echo "::error::标签必须以 v 开头，实际为 $VERSION"; exit 1 ;;
+          esac
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "版本号: $VERSION"
 
       - name: 安装依赖
         run: |
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3 file zip
-          # make.sh 需要宿主交叉前端来定位编译器内部头文件目录，
-          # 仓库自带 gcc 4.9.3 因 sysroot 路径写死无法承担该角色。
-          if ! sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi; then
-            echo "::error::gcc-arm-linux-gnueabi 安装失败，交叉编译无法进行"
-            exit 1
-          fi
-          arm-linux-gnueabi-gcc --version
 
       - name: 交叉编译并校验
         run: |
@@ -83,16 +102,35 @@ jobs:
           # 删除仓库内已入库的旧二进制，避免构建失败时旧产物蒙混过关。
           rm -f output/alice-pusher-bot output/alice-pusher-bot.run
           rm -rf output/lib .build
+          # pipefail 让 tee 之前命令的退出码透传，避免管道掩盖失败。
           ./.github/scripts/build-target.sh 2>&1 | tee cross-build.log
+
+      - name: 失败时输出构建日志
+        if: failure()
+        run: |
+          echo "===== cross-build.log 末尾 200 行 ====="
+          tail -n 200 cross-build.log 2>/dev/null || echo "(日志为空或不存在)"
+
+      - name: 失败时上传构建日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cross-build-failure-log
+          path: cross-build.log
+          if-no-files-found: warn
 
       - name: 校验产物确实是本次新构建
         run: |
           set -euxo pipefail
           for f in output/alice-pusher-bot output/alice-pusher-bot.run \
                    output/lib/libbearssl.so.0; do
-            test -f "$f" || { echo "缺少产物：$f" >&2; exit 1; }
+            test -f "$f" || { echo "::error::缺少产物 $f"; exit 1; }
           done
 
+          sha256sum output/alice-pusher-bot output/alice-pusher-bot.run \
+                    output/lib/libbearssl.so.0 | tee build-sha256.txt
+
+          # 与仓库中入库的旧二进制对比，相同即说明没有真正重新构建。
           if git cat-file -e HEAD:output/alice-pusher-bot 2>/dev/null; then
             OLD=$(git cat-file -p HEAD:output/alice-pusher-bot | sha256sum | awk '{print $1}')
             NEW=$(sha256sum output/alice-pusher-bot | awk '{print $1}')
@@ -112,20 +150,29 @@ jobs:
           fi
 
       - name: 生成校验和与版本信息
+        # 不用 pipefail：下面多处 grep 在没有匹配时返回非 0，
+        # 在 pipefail 下会误判为失败。这里逐条判断并允许缺项。
         run: |
           set -eux
-          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${{ steps.ver.outputs.version }}"
           mkdir -p dist
 
           cp "output/$ARTIFACT_TARGET" dist/
           cp "output/$ARTIFACT_RUNNER" dist/
           mkdir -p dist/lib
           cp "output/lib/$ARTIFACT_TLS" dist/lib/
+          cp build-sha256.txt dist/ 2>/dev/null || true
 
           cd dist
           sha256sum "$ARTIFACT_TARGET" "$ARTIFACT_RUNNER" "lib/$ARTIFACT_TLS" > SHA256SUMS
 
+          # 优先用工具链自带的 readelf，缺失时回退系统 readelf。
           READELF="${{ github.workspace }}/toolchain/host/usr/bin/arm-buildroot-linux-uclibcgnueabi-readelf"
+          if [ ! -x "$READELF" ]; then
+            READELF=readelf
+          fi
+          echo "使用 readelf: $READELF"
+
           {
             echo "版本: $VERSION"
             echo "提交: ${GITHUB_SHA}"
@@ -135,18 +182,17 @@ jobs:
             echo
             echo "===== $ARTIFACT_TARGET ====="
             file "$ARTIFACT_TARGET"
-            "$READELF" -h "$ARTIFACT_TARGET" | grep -E 'Class:|Machine:|Type:'
+            "$READELF" -h "$ARTIFACT_TARGET" | grep -E 'Class:|Machine:|Type:' || true
             echo
             echo "动态依赖:"
-            "$READELF" -d "$ARTIFACT_TARGET" | grep -F 'Shared library:'
+            "$READELF" -d "$ARTIFACT_TARGET" | grep -F 'Shared library:' || true
             echo
             echo "动态加载器:"
-            "$READELF" -l "$ARTIFACT_TARGET" | grep -F 'dynamic linker' || \
-              "$READELF" -l "$ARTIFACT_TARGET" | grep -F 'ld-uClibc'
+            "$READELF" -l "$ARTIFACT_TARGET" | grep -F 'ld-uClibc' || true
             echo
             echo "===== lib/$ARTIFACT_TLS ====="
             file "lib/$ARTIFACT_TLS"
-            "$READELF" -h "lib/$ARTIFACT_TLS" | grep -E 'Class:|Machine:|Type:'
+            "$READELF" -h "lib/$ARTIFACT_TLS" | grep -E 'Class:|Machine:|Type:' || true
           } > BUILD-INFO.txt
 
           cd ..
@@ -174,6 +220,18 @@ jobs:
           name: release-dist
           path: dist
 
+      - name: 确定版本号
+        id: ver
+        run: |
+          set -eux
+          VERSION="${{ needs.build.outputs.version }}"
+          if [ -z "$VERSION" ]; then
+            echo "::error::未从构建任务获取到版本号"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "版本号: $VERSION"
+
       - name: 列出待发布文件
         run: |
           set -eux
@@ -184,7 +242,7 @@ jobs:
         # 用 gh 而不是第三方 action，减少供应链依赖。
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ github.event.inputs.tag || github.ref_name }}
+          VERSION: ${{ steps.ver.outputs.version }}
           IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
         run: |
           set -eux

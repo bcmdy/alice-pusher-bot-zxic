@@ -66,15 +66,8 @@ jobs:
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3 file
-          # make.sh 需要宿主交叉前端来定位编译器内部头文件目录，
-          # 仓库自带的 gcc 4.9.3 因 sysroot 路径写死无法承担该角色。
-          # 因此这里必须真正装上，装不上就直接失败，不能用 || true 吞掉。
-          if ! sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi; then
-            echo "::error::gcc-arm-linux-gnueabi 安装失败，交叉编译无法进行"
-            exit 1
-          fi
-          arm-linux-gnueabi-gcc --version
-          echo "内部头文件目录: $(arm-linux-gnueabi-gcc -print-file-name=include)"
+          # 交叉编译前端使用仓库自带的 4.9.3 gcc，与 crt/libgcc/ld.bfd 版本一致，
+          # 无需为 CI 另装宿主 arm-linux-gnueabi-gcc。详见 build-target.sh。
 
       - name: 交叉编译并校验
         run: |

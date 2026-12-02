@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ptrace.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/user.h>
 #include <sys/wait.h>
@@ -311,6 +312,9 @@ static void detach_tracees(tracee_t *tracees, size_t tracee_count,
         ptrace(PTRACE_DETACH, tracees[i].tid, 0, 0);
         tracees[i].attached = 0;
     }
+    /* 即使 detach 失败也要唤醒目标，否则它会停在 ptrace-stop 状态，
+     * 对外表现为进程仍存在却不再响应任何事件（例如 zte_mifi 卡死后
+     * 设备的 usblan0/br0 不再拉起）。 */
     kill(process_id, SIGCONT);
 }
 
@@ -401,6 +405,7 @@ static pid_t parse_pid(int argc, char **argv) {
 int main(int argc, char **argv) {
     struct sigaction action;
     pid_t process_id;
+    pid_t parent_at_start;
 
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         puts("alice sms-ptrace helper 0.1 (ARM read/write +CMT)");
@@ -411,10 +416,27 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: %s -p PID\n", argv[0]);
         return 2;
     }
+
+    /* 父进程死亡时必须让本进程退出，否则 ptrace 附加会一直维持，
+     * 被跟踪的进程（zte_mifi）会停在 ptrace-stop 状态，导致设备
+     * 网络不可用。SIGKILL 无法捕获，只能依靠内核在父进程退出时投递
+     * SIGTERM 来触发 detach。 */
+    parent_at_start = getppid();
+    if (prctl(PR_SET_PDEATHSIG, SIGTERM) < 0) {
+        fprintf(stderr, "sms-ptrace: PR_SET_PDEATHSIG failed: %s\n",
+                strerror(errno));
+    }
+    if (getppid() != parent_at_start) {
+        /* 设置 PDEATHSIG 之前父进程已经退出，直接收尾。 */
+        return 0;
+    }
+
     memset(&action, 0, sizeof(action));
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGINT, &action, NULL);
+    sigaction(SIGHUP, &action, NULL);
+
     return trace_process(process_id);
 }

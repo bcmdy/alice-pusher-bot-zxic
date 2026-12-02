@@ -35,11 +35,54 @@ report_failure() {
 	echo "::error title=交叉编译失败::失败环节 ${1}" >&2
 }
 
+# 把因 core.symlinks=false 而被提交成普通文本的符号链接还原。
+# 判据：普通文件、小于 200 字节、内容只有一行、且去掉换行后是同级已存在
+# 的文件名。真正的库文件是 ELF，体积远大于 200 字节，不会被误判。
+restore_symlink_stubs() {
+	dir=$1
+	[ -d "$dir" ] || return 0
+	fixed=0
+	for entry in "$dir"/*; do
+		[ -f "$entry" ] || continue
+		[ -L "$entry" ] && continue
+
+		size=$(wc -c <"$entry" 2>/dev/null || echo 999999)
+		[ "$size" -lt 200 ] || continue
+
+		# 只接受单行、不含空白与斜杠的纯文件名。
+		lines=$(wc -l <"$entry" 2>/dev/null || echo 9)
+		[ "$lines" -eq 0 ] || continue
+
+		target=$(tr -d '\r\n' <"$entry" 2>/dev/null)
+		case "$target" in
+		''|*/*|*' '*) continue ;;
+		esac
+		[ -e "$dir/$target" ] || continue
+
+		rm -f "$entry"
+		ln -s "$target" "$entry"
+		fixed=$((fixed + 1))
+	done
+	if [ "$fixed" -gt 0 ]; then
+		log "已还原 $fixed 个符号链接：$dir"
+	fi
+	return 0
+}
+
 resolve_toolchain() {
 	log "检查工具链与 sysroot"
 
 	[ -x "$SDK_CC" ] || fail "缺少交叉编译器：$SDK_CC"
 	[ -x "$STRIP_BIN" ] || fail "缺少 strip：$STRIP_BIN"
+
+	# 仓库以 core.symlinks=false 提交，toolchain 里原本的符号链接在
+	# Windows 上被存成了内容为目标名的普通文本文件（十几个字节）。
+	# Linux 检出后它们仍是文本，动态加载器与链接器都找不到对应库，
+	# 典型报错是 cc1: libmpfr.so.4: cannot open shared object file。
+	# 这里按文件内容把这些桩还原成真正的符号链接。
+	restore_symlink_stubs "$ROOT_DIR/$TOOLCHAIN/lib"
+	restore_symlink_stubs "$ROOT_DIR/$TOOLCHAIN/bin"
+	restore_symlink_stubs "$ROOT_DIR/$TOOLCHAIN/$TARGET_TRIPLE/lib"
 
 	for path in \
 		"$SYSROOT/lib/ld-uClibc.so.0" \
@@ -189,6 +232,16 @@ compile() {
 	# 工具链目录已加入 PATH，同时确认宿主也有 readelf 可用。
 	if ! command -v readelf >/dev/null 2>&1; then
 		fail "PATH 中没有 readelf，make.sh 的前置检查会失败（需要 binutils）"
+	fi
+
+	# 仓库自带的 gcc 4.9.3 是旧版构建的，其 cc1 依赖 libmpfr.so.4、
+	# libgmp.so.10、libmpc.so.3 等特定版本宿主库，新版发行版未必提供。
+	# 这些库随工具链一起入库在 host/usr/lib 下，这里加入动态库搜索路径。
+	HOST_LIB_DIR="$ROOT_DIR/$TOOLCHAIN/lib"
+	if [ -d "$HOST_LIB_DIR" ]; then
+		LD_LIBRARY_PATH="$HOST_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+		export LD_LIBRARY_PATH
+		log "动态库搜索路径已包含：$HOST_LIB_DIR"
 	fi
 
 	tmp_log=$(mktemp)

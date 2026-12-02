@@ -64,6 +64,9 @@
 - [x] Pushbot 持久化安装空间不足时显示明确的需要空间与可用空间。
 - [x] WebUI 检测到 userdata 空间不足时，将自启动状态显示为“设备不支持”并禁用安装。
 - [x] WebUI 目标端口被占用时，在目标设备侧定位并终止监听进程后重试绑定。
+- [x] 可选原始 PDU 输出（默认关闭，配置键 `include_raw_pdu`，见 `docs/raw-pdu-output.md`）。
+- [x] 长短信合并键去掉 `timestamp`，同发件人同秒的多组长短信不再互相污染，各片时间戳不一致时也能合并。
+- [x] 裸二进制启动时自动发现 `sms-ptrace`（同级目录、同级 `lib/`、`/tmp` 默认解压位置），找不到时输出可操作的中文日志。
 
 > 说明：主程序动态依赖私有 TLS 库以及设备的 `libc.so.0`、`libpthread.so.0`、`libgcc_s.so.1`；`.run` 携带私有 TLS 库和短信采集 helper。
 
